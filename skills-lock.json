@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "skills": {
+    "django": {
+      "source": "imankulov/skills",
+      "commit": "729963ff5e6ece5cd12f891c0e6c00580920b671",
+      "sourceType": "github",
+      "skillPath": "skills/django/SKILL.md",
+      "computedHash": "4250236ed0f6f1893a0a287c072776aac87b6bc8848d830d7b7d3a7f530d2f1c"
+    },
+    "pytest": {
+      "source": "imankulov/skills",
+      "commit": "729963ff5e6ece5cd12f891c0e6c00580920b671",
+      "sourceType": "github",
+      "skillPath": "skills/pytest/SKILL.md",
+      "computedHash": "6a51ca0bbc8fc7626cedee44a502a0a192be2c91501c773292bdfaf41ceca477"
+    },
+    "python": {
+      "source": "imankulov/skills",
+      "commit": "729963ff5e6ece5cd12f891c0e6c00580920b671",
+      "sourceType": "github",
+      "skillPath": "skills/python/SKILL.md",
+      "computedHash": "3acde28492bb6b572404477b30e5a0e84fd80963c0e49ffefbfbca1edd969bf8"
+    }
+  }
+}
