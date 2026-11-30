@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: transfers-recipient-revoke
+expected_outcome: |
+  A PATCH IsAuthenticated view that looks up the FileTransferRecipient by its real pk field (file_id) scoped to the requesting user through associated_message__associated_user, toggles revoked, returns 404 via ApiError with non-revealing wording for missing or foreign recipients, is routed in transfers/urls.py and main/urls.py, and has tests for the toggle, unauthenticated 403, and another user's recipient getting 404 with no change.

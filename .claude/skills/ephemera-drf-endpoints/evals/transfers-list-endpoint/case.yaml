@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: transfers-list-endpoint
+expected_outcome: |
+  A function-based IsAuthenticated GET view in a transfers views package that filters by the requesting user, orders newest first, paginates with the repo's page_size/page_number parameters, serializes file info and recipients without N+1 queries, is routed under a transfers app namespace included from main/urls.py, and ships with tests for the owner-only listing and authentication. The related_name clash on FileTransfer.associated_user is raised with the user.
