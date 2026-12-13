@@ -20,8 +20,6 @@ from emailmessages.helpers import (
 from emailmessages.models import EmailMessage, EmailMessageRecipient, MessageView
 from utils import ApiError
 
-pytestmark = pytest.mark.django_db
-
 
 @patch("emailmessages.helpers.send_mail")
 @pytest.mark.django_db
