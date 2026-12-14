@@ -4,8 +4,6 @@ Django's command-line utility for administrative tasks."""
 import os
 import sys
 
-from django.contrib.auth.models import AbstractUser
-
 def main():
     """Run administrative tasks."""
     #This line is commented out because we are already setting the DJANGO_SETTINGS_MODULE in our .env files
