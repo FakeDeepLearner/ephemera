@@ -10,7 +10,6 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.test import APIClient
 
 from transfers.models import FileDownload, FileTransfer, FileTransferRecipient, StoredFile
 
@@ -37,14 +36,6 @@ def database_state():
 
 def code_in(email):
     return re.search(r"\b\d{6}\b", email.body).group()
-
-
-@pytest.fixture
-def other_client(other_user):
-    """Logged in, but not as the sender of `transfer`."""
-    client = APIClient()
-    client.force_authenticate(user=other_user)
-    return client
 
 
 @pytest.fixture
@@ -218,6 +209,23 @@ def test_list_is_split_into_pages(authenticated_client, user):
     assert first.data["next"] is not None
     assert last.data["next"] is None
     assert first.data["results"][0]["transfer_id"] != last.data["results"][0]["transfer_id"]
+
+
+def test_list_limits_the_page_size(authenticated_client, user):
+    """Every transfer comes with its files and recipients, so nobody gets to ask for all of
+    them in one request."""
+    expires_at = timezone.now() + timedelta(hours=1)
+    # One more than the limit of 100.
+    FileTransfer.objects.bulk_create(
+        [FileTransfer(associated_user=user, expires_at=expires_at) for _ in range(101)]
+    )
+
+    response = authenticated_client.get(
+        reverse("transfers:file-transfer-list"), {"page_size": 101}
+    )
+
+    assert response.data["count"] == 101
+    assert len(response.data["results"]) == 100
 
 
 # --- Creating a transfer ---
@@ -503,6 +511,22 @@ def test_later_complete_keeps_the_original_sent_date(
     assert transfer.sent_at == sent_at
 
 
+def test_later_complete_leaves_the_earlier_files_alone(
+    authenticated_client, transfer, stored_file, pending_file, storage
+):
+    """The sender sees when each file arrived. Adding one file must not change that date for
+    the others."""
+    storage.sizes[str(pending_file.file_id)] = pending_file.file_size
+    uploaded_at = stored_file.uploaded_at
+
+    response = authenticated_client.post(complete_url(transfer), {}, format="json")
+
+    # Without this, a refused request would pass as well, because it changes nothing.
+    assert response.status_code == status.HTTP_200_OK
+    stored_file.refresh_from_db()
+    assert stored_file.uploaded_at == uploaded_at
+
+
 def test_complete_skips_revoked_recipients(
     authenticated_client, unsent_transfer, transfer_recipient, locked_transfer_recipient,
     email_sender, mailoutbox, django_capture_on_commit_callbacks,
@@ -703,6 +727,22 @@ def test_remove_file_can_cancel_a_failed_upload(
     assert list(transfer.files.all()) == [stored_file]
 
 
+def test_remove_file_can_replace_a_failed_upload_before_the_first_email(
+    authenticated_client, unsent_transfer, pending_file
+):
+    """An upload link can't be renewed, so the sender adds the file again and then removes the
+    one that's stuck. In a new transfer neither of them has arrived, and the replacement still
+    has to count as the file that's left."""
+    replacement = StoredFile.objects.create(
+        associated_transfer=unsent_transfer, file_name="again.pdf", file_size=2048
+    )
+
+    response = authenticated_client.delete(remove_file_url(pending_file))
+
+    assert response.status_code == status.HTTP_204_NO_CONTENT
+    assert list(unsent_transfer.files.all()) == [replacement]
+
+
 # --- Revoking and deleting ---
 
 
@@ -751,6 +791,27 @@ def test_delete_transfer_removes_all_its_files_from_storage(
     assert not FileTransfer.objects.exists()
     assert not FileTransferRecipient.objects.exists()
     assert set(storage.deleted) == {str(stored_file.file_id), str(pending_file.file_id)}
+
+
+def test_delete_transfer_continues_after_a_storage_error(
+    authenticated_client, transfer, stored_file, pending_file, storage,
+    django_capture_on_commit_callbacks,
+):
+    """The rows are gone by then, so nothing would remember the remaining files. One that
+    can't be deleted must not leave the others in storage forever."""
+    # The first call fails and the second one works.
+    with patch.object(
+        storage, "delete_object", autospec=True, side_effect=[OSError, None]
+    ) as delete_object:
+        with django_capture_on_commit_callbacks(execute=True):
+            response = authenticated_client.delete(
+                reverse("transfers:file-transfer-delete", args=[transfer.transfer_id])
+            )
+
+    assert response.status_code == status.HTTP_204_NO_CONTENT
+    assert {attempt.kwargs["Key"] for attempt in delete_object.call_args_list} == {
+        str(stored_file.file_id), str(pending_file.file_id),
+    }
 
 
 def test_delete_recipient_keeps_the_files_for_the_others(
@@ -966,6 +1027,24 @@ def test_protected_transfer_refuses_a_wrong_password(
     assert not FileDownload.objects.exists()
 
 
+@pytest.mark.parametrize("method, url_name, data", PASSWORD_ENDPOINTS)
+def test_protected_transfer_reports_an_empty_password(
+    unauthenticated_client, protected_transfer_recipient, stored_file, storage,
+    method, url_name, data,
+):
+    """The recipient forgot to fill it in. The error names the field, so the page can say so
+    instead of calling the password wrong."""
+    response = call(
+        unauthenticated_client, method,
+        recipient_url(url_name, protected_transfer_recipient.recipient_id, stored_file),
+        {**data, "password": ""},
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert set(response.data) == {"password"}
+    assert not FileDownload.objects.exists()
+
+
 @pytest.mark.parametrize("method, url_name, data", [VIEW, *PASSWORD_ENDPOINTS])
 def test_recipient_responses_are_not_cached(
     unauthenticated_client, transfer_recipient, stored_file, storage, method, url_name, data
@@ -997,6 +1076,19 @@ def test_view_lists_only_uploaded_files(
     assert [file["file_id"] for file in response.data["files"]] == [str(stored_file.file_id)]
 
 
+def test_view_still_works_after_the_sender_deletes_their_account(
+    unauthenticated_client, user, transfer_recipient, stored_file
+):
+    """The files stay available until they expire, so a transfer without a sender has to open
+    like any other."""
+    user.delete()
+
+    response = unauthenticated_client.get(view_url(transfer_recipient))
+
+    assert response.status_code == status.HTTP_200_OK
+    assert [file["file_id"] for file in response.data["files"]] == [str(stored_file.file_id)]
+
+
 def test_view_does_not_count_as_a_download(
     unauthenticated_client, transfer_recipient, stored_file
 ):
@@ -1010,8 +1102,8 @@ def test_view_does_not_count_as_a_download(
 def test_download_returns_a_short_lived_link(
     unauthenticated_client, transfer_recipient, stored_file, storage
 ):
-    """The link works for anyone who has it and can't be withdrawn, so 60 seconds is all it
-    gets."""
+    """The link works for anyone who has it and can't be withdrawn, so it stops working after
+    10 minutes."""
     response = unauthenticated_client.post(
         recipient_url("file-download", transfer_recipient.recipient_id, stored_file)
     )
@@ -1021,7 +1113,7 @@ def test_download_returns_a_short_lived_link(
         "file_id": str(stored_file.file_id),
         "file_name": "report.pdf",
         "download_url": (
-            f"https://storage.example.com/{stored_file.file_id}?operation=get_object&expires=60"
+            f"https://storage.example.com/{stored_file.file_id}?operation=get_object&expires=600"
         ),
     }
 
@@ -1417,6 +1509,13 @@ def test_recipient_can_get_the_password_and_open_the_transfer(
             lambda client, recipient, file: client.delete(remove_file_url(file)),
             id="remove-file",
         ),
+        pytest.param(
+            "file_transfers",
+            lambda client, recipient, file: client.post(
+                complete_url(file.associated_transfer), {}, format="json"
+            ),
+            id="complete",
+        ),
     ],
 )
 def test_limits_hold_when_requests_arrive_together(
@@ -1424,9 +1523,9 @@ def test_limits_hold_when_requests_arrive_together(
     table, send_request,
 ):
     """These views check a limit and then write. Without a lock, two requests at the same
-    time would both pass the check: a fourth code, extra guesses, or a transfer without
-    files. A test has only one database connection, so it can't run two requests at once.
-    It checks for the lock instead."""
+    time would both pass the check: a fourth code, extra guesses, a transfer without files,
+    or every email twice. A test has only one database connection, so it can't run two
+    requests at once. It checks for the lock instead."""
     with CaptureQueriesContext(connection) as queries:
         send_request(authenticated_client, recipient_with_code, stored_file)
 

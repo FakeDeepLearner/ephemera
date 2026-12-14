@@ -64,7 +64,8 @@ def email_message_create(request: Request) -> Response:
             associated_user=user,
             title=validated_data['title'],
             content=validated_data['content'],
-            expires_at=validated_data['expires_at'] or timezone.now() + timedelta(hours = 24),
+            # The key is missing when the client leaves the expiry date out.
+            expires_at=validated_data.get('expires_at') or timezone.now() + timedelta(hours = 24),
         )
         recipients: list[EmailMessageRecipient] = EmailMessageRecipient.objects.bulk_create([
                 EmailMessageRecipient(

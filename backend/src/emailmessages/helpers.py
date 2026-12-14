@@ -16,7 +16,6 @@ from rest_framework.exceptions import APIException
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from users.models import User
 from utils import ApiError
 from .models import EmailMessageRecipient, EmailMessage, MessageView
 
@@ -63,17 +62,20 @@ def issue_recipient_password(email: str, recipient_id: uuid.UUID) -> str:
     )
     return password
 
-def get_message_recipient(recipient_id: uuid.UUID, user: User) -> EmailMessageRecipient:
+def get_message_recipient(recipient_id: uuid.UUID) -> EmailMessageRecipient:
+    """
+    Recipients have no account, so the ID from their email is all that identifies them.
+    The messages below are shown to them as they are.
+    """
     try:
         recipient: EmailMessageRecipient = (
             EmailMessageRecipient.objects.select_related(
                 'associated_message',
-            ).get(recipient_id=recipient_id,
-                  associated_message__associated_user=user)
+            ).get(recipient_id=recipient_id)
         )
     except EmailMessageRecipient.DoesNotExist:
         raise ApiError(
-            message = 'This message recipient either does not exist or does not belong to you.',
+            message = 'This link does not lead to a message. Check that you copied all of it.',
             status_code = status.HTTP_404_NOT_FOUND
         )
 

@@ -272,6 +272,25 @@ def test_has_arrived_in_storage_reports_other_storage_errors(pending_file, stora
             has_arrived_in_storage(pending_file)
 
 
+@pytest.mark.parametrize(
+    "call_storage",
+    [
+        pytest.param(has_arrived_in_storage, id="check-upload"),
+        pytest.param(lambda file: delete_from_storage(file.file_id), id="delete"),
+    ],
+)
+def test_our_own_storage_calls_use_the_internal_address(pending_file, storage, call_storage):
+    """The address for browsers may lead nowhere from our own servers. In Docker it's
+    `localhost`, which inside the backend container is the backend itself."""
+    # The `storage` fixture accepts any address, so this records which one was asked for.
+    with patch(
+        "transfers.helpers.get_storage_client", autospec=True, return_value=storage
+    ) as get_client:
+        call_storage(pending_file)
+
+    get_client.assert_called_once_with("http://storage.internal:9000")
+
+
 def test_delete_from_storage_uses_the_file_id_as_key(stored_file, storage):
     """The database and storage only share this ID. With any other key, the file would stay
     in storage forever."""

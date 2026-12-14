@@ -12,7 +12,7 @@ class EmailMessageRecipientSerializer(serializers.ModelSerializer):
     class Meta:
         model = EmailMessageRecipient
         fields = ['recipient_id', 'destination_email',
-                  'is_password_protected', 'password_hash', 'password_created_at', 'revoked']
+                  'is_password_protected', 'password_created_at', 'revoked']
 
 
 class EmailMessageSerializer(serializers.ModelSerializer):

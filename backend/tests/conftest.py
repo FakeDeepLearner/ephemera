@@ -88,6 +88,14 @@ def other_user(db):
 
 
 @pytest.fixture
+def other_client(other_user):
+    """Logged in as `other_user`, who didn't send any of the messages or transfers here."""
+    client = APIClient()
+    client.force_authenticate(user=other_user)
+    return client
+
+
+@pytest.fixture
 def transfer(db, user):
     """A transfer that was already sent: its first files arrived and recipients were emailed."""
     from datetime import timedelta
