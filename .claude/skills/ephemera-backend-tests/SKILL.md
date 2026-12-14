@@ -245,7 +245,7 @@ The rules behind it:
     sees what a client would.
 - **`ApiError`.** It becomes a response with its status code and `{"detail": "<message>"}`.
   When the message matters, assert the status and a key phrase of `response.data["detail"]`.
-- **What a typical endpoint needs**, each as its own behaviour:
+- **What a typical owner endpoint needs**, each as its own behaviour:
   - success: status, response fields and database state
   - unauthenticated: 403
   - another user's object: 404, and nothing changed
@@ -254,7 +254,8 @@ The rules behind it:
   - each business rule, such as revoked or expired: 403
 - **`AllowAny` endpoints** that recipients open from an emailed link: show that an
   anonymous client gets through, and that the revoked, expiry and password rules still
-  hold.
+  hold. The recipient ID alone grants access, so a logged-in user who isn't the sender gets
+  through too. The "another user's object: 404" case applies only to owner endpoints.
 - **List endpoints.** The response has `count`, `next` and `results`. Show that another
   user's rows are absent and that results are newest first.
 
@@ -275,6 +276,19 @@ When the email's content is what you're testing, don't patch. Let the real helpe
 1. Call `monkeypatch.setenv("EMAIL_HOST_USER", "sender@example.com")`.
 2. Assert on `mailoutbox`: the recipient, the subject, and the body containing the ID or
    password.
+
+Emails sent through `transaction.on_commit` don't go out in a normal test, because the
+test's transaction never commits. Wrap the request in pytest-django's
+`django_capture_on_commit_callbacks` fixture, whether you assert on `mailoutbox` or on a
+patched helper:
+
+```python
+with django_capture_on_commit_callbacks(execute=True):
+    response = authenticated_client.post(url, payload, format="json")
+```
+
+Do the same when asserting that a refused request sends nothing. Without it, that test
+passes even if the code is wrong.
 
 ## The three jobs
 
@@ -347,7 +361,8 @@ Bugs that tests in this codebase tend to uncover:
 
 - `validated_data["x"]` used for a field the serializer marks optional, which raises a
   `KeyError` and a 500
-- a lookup that isn't scoped to the owner
+- an owner endpoint whose lookup isn't scoped to the owner, or a recipient endpoint whose
+  lookup is
 - a row changed before a check that then raises
 - a toggle that saves every field when it should save one
 - a view with no route
