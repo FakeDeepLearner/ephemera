@@ -51,11 +51,30 @@ on the page.
 ## Showing a message
 
 - Show the content as plain text with `whitespace-pre-wrap`, which keeps its line breaks.
-- Empty the password field once the content is open.
+- Empty the password field once the content is open. Nothing needs the password after that.
+  A transfer is different, see below.
 - Keep the title out of `document.title`, where it would stay in the browser's history.
 
 ## Downloading
 
-Ask Django for the URL when the button is clicked, then go to it with
-`window.location.assign(url)`. It works for a few minutes only, so ask for a new one on each
-click and don't keep it.
+Opening a transfer gives a list of files. Offer a button for each one, and "Download all"
+when there are several.
+
+| Button | Request | Then |
+|---|---|---|
+| One file | `POST recipients/<id>/files/<file_id>/download/` | one `download_url` |
+| Download all | `POST recipients/<id>/files/download/` | a list, with a `download_url` per file |
+
+- **Send the password along with each of these** if the transfer has one. Keep it in the
+  page's state while the page is open, and nowhere else: not in browser storage, the address
+  or the query cache. After a reload the recipient enters it again.
+- **Ask for the URL when the button is clicked,** and don't keep it. It works for 60 seconds.
+- **For one file,** go to it with `window.location.assign(url)`. The page stays open.
+- **For all files, add a hidden `<iframe>` per URL.** Calling `location.assign` or clicking
+  links in a loop cancels all but the last download (checked in Chrome and Edge with 8
+  files). Browsers may ask once whether the site may download several files, so say
+  beforehand how many are coming.
+- **The page can't see whether a download worked.** Say "Download started", not
+  "Downloaded", and leave the buttons usable.
+- **404 on a file** means that the sender has removed it. Open the transfer again to show
+  the current list.

@@ -3,6 +3,9 @@
 The user has confirmed who gets in, how the password is issued, and the limits on codes.
 The same rules apply to messages and transfers.
 
+`transfers` has all of this, in `helpers.py` and `views/open_transfer.py`. `emailmessages`
+has no code steps yet, so copy the approach from there.
+
 ## Who gets in
 
 Anyone holding the recipient ID can open the link, without an account. This keeps working
@@ -15,7 +18,12 @@ put them in one helper in `<app>/helpers.py` that returns the recipient or raise
 3. The parent hasn't expired (`expires_at <= now` counts as expired): otherwise 403.
 
 Then the password: if `is_password_protected`, opening the link returns 401 and does
-nothing else. The content is served by a separate `POST` that carries the password.
+nothing else. It reveals only that a password is needed, not even a title or file names.
+The content is served by a separate `POST` that carries the password.
+
+**The password comes with every request** that needs it, such as each download. Django
+remembers nothing in between, so there is no session or token that could leak or outlive a
+revocation.
 
 ## What they get
 
@@ -71,7 +79,8 @@ it, so don't add a way to reset the codes unless they ask.
 
 - **Keep the state in the database:** the code's hash, its expiry, the wrong tries so far,
   and the number of codes sent. No cache is configured, and these counts have to hold
-  across server processes. It needs a model change, so it needs a migration.
+  across server processes. For `emailmessages` that's a model change, so it needs a
+  migration.
 - **Return on a wrong code, don't raise.** Raising `ApiError` rolls back the increased
   count, which would allow unlimited guesses.
 - **Lock the recipient row** in both steps with `select_for_update(of=('self',))`.
@@ -81,5 +90,5 @@ it, so don't add a way to reset the codes unless they ask.
 - **`emailmessages.helpers.issue_recipient_password` already does the last part of step 3:**
   it creates, hashes, saves and emails the password. It raises `ValueError` when the
   password was already issued or the recipient is revoked, so check both first and answer
-  with `ApiError`. It works on messages only, so transfers need their own version.
+  with `ApiError`. It works on messages only. Transfers have their own version.
 - **Don't use allauth's login codes.** They only work for user accounts.

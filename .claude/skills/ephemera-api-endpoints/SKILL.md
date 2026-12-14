@@ -5,10 +5,11 @@ description: Add or change REST API endpoints in the Ephemera Django/DRF backend
 
 # Ephemera API endpoints
 
-`backend/src/emailmessages/` is the finished app. Read its `views/`, `serializers.py`,
-`helpers.py` and `urls.py` first, and make new endpoints look like they belong there. This
-file covers what you can't safely pick up from that code, including the places where it's
-wrong.
+`backend/src/emailmessages/` and `backend/src/transfers/` are the finished apps. Read the
+`views/`, `serializers.py`, `helpers.py` and `urls.py` of the one closest to your task
+first, and make new endpoints look like they belong there. Where the two differ, follow
+`transfers`: it was written with the rules below, and `emailmessages` still breaks some of
+them. This file covers what you can't safely pick up from the code.
 
 Read these only when the task needs them:
 
@@ -41,7 +42,7 @@ def file_transfer_create(request: Request) -> Response:
 ```
 
 - **Views** are functions, one per action, in `<app>/views/<topic>.py`, re-exported from
-  `<app>/views/__init__.py`. `transfers` and `users` still have a placeholder `views.py`.
+  `<app>/views/__init__.py`. `users` still has a placeholder `views.py`.
   Delete it when you add the package, which would silently hide it.
 - **Logic** stays in the view. Move it to `<app>/helpers.py` once two views share it.
   Emails and storage calls always go in `helpers.py`, so tests have one name to patch.
@@ -85,8 +86,8 @@ statistics. They use `IsAuthenticated`, and the owner filter goes inside the que
 
 ```python
 try:
-    recipient = FileTransferRecipient.objects.select_related('associated_message').get(
-        pk=recipient_id, associated_message__associated_user=user)
+    recipient = FileTransferRecipient.objects.select_related('associated_transfer').get(
+        pk=recipient_id, associated_transfer__associated_user=user)
 except FileTransferRecipient.DoesNotExist:
     raise ApiError(
         message='This recipient either does not exist or does not belong to you.',
@@ -127,8 +128,7 @@ are easy to miss:
 ## Model changes
 
 Read the real field names before writing queries. `transfers` mirrors `emailmessages`, but
-not exactly: `FileTransferRecipient`'s primary key is `file_id`, and its link to the
-transfer is `associated_message`.
+not exactly.
 
 Every foreign key is required when a row is created, even though the columns allow NULL.
 

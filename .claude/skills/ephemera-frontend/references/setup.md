@@ -6,7 +6,7 @@ The steps below were tried together on this project's Vite starter. Run them in
 1. **Install.**
 
    ```
-   npm install react-router @tanstack/react-query zod react-hook-form @hookform/resolvers client-zip tailwindcss @tailwindcss/vite
+   npm install react-router @tanstack/react-query zod react-hook-form @hookform/resolvers tailwindcss @tailwindcss/vite
    npm install -D vitest jsdom msw @testing-library/react @testing-library/user-event @testing-library/jest-dom
    ```
 

@@ -30,6 +30,9 @@ DEBUG = bool(os.environ['DJANGO_DEBUG'])
 
 ALLOWED_HOSTS = []
 
+# Where the React app runs. Links in emails point there.
+FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:5173')
+
 AUTH_USER_MODEL = 'users.User'
 
 

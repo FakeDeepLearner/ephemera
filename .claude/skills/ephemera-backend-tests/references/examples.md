@@ -288,7 +288,7 @@ def test_transfer_recipient_requires_a_transfer_when_created():
     """A recipient always starts out attached to a transfer. One without a transfer
     could never be reached, revoked or removed by the cascade."""
     orphan = FileTransferRecipient(
-        associated_message=None,
+        associated_transfer=None,
         destination_email="orphan@example.com",
         is_password_protected=False,
     )
@@ -298,7 +298,7 @@ def test_transfer_recipient_requires_a_transfer_when_created():
     with pytest.raises(ValidationError) as error:
         orphan.full_clean()
 
-    assert "associated_message" in error.value.message_dict
+    assert "associated_transfer" in error.value.message_dict
 ```
 
 `full_clean()` may report other fields as well, for example `password_hash` (`null=True`

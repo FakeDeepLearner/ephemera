@@ -213,16 +213,23 @@ The rules behind it:
 | `message` | an `EmailMessage` owned by `user` that expires in 1 hour |
 | `recipient` | an unprotected recipient of `message` |
 | `protected_recipient` | a password-protected recipient whose password is `correct-password` |
+| `other_user` | a second account, for ownership tests |
+| `transfer` | a `FileTransfer` owned by `user` that was sent and expires in 1 hour |
+| `stored_file`, `pending_file` | a file of `transfer` that was uploaded, and one that wasn't |
+| `transfer_recipient` | an unprotected recipient of `transfer` |
+| `protected_transfer_recipient` | one who has their password, `correct-password` |
+| `locked_transfer_recipient` | a protected one who hasn't asked for a password yet |
+| `storage` | a stand-in for S3: set `storage.sizes[key]`, read `storage.deleted` |
+| `email_sender` | sets `EMAIL_HOST_USER`, for tests that use `mailoutbox` |
 
 - **Reuse before adding.**
-  - Put a new fixture that more than one test could use, such as `other_user`,
-    `transfer` or `transfer_recipient`, in `conftest.py`, next to the existing ones and
-    in the same style.
+  - Put a new fixture that more than one test file could use in `conftest.py`, next to
+    the existing ones and in the same style.
   - Request `db`, and import models **inside the fixture body**, as the existing fixtures
     do.
   - Name the fixture after the thing it returns.
-- **The second user.** Other-user (ownership) tests are everywhere. Add an `other_user`
-  fixture rather than creating `other@example.com` inline over and over.
+- **The second user.** Other-user (ownership) tests are everywhere. Use `other_user`
+  rather than creating `other@example.com` inline over and over.
 - **Passwords.** `user` is created with `objects.create(password="secret")`, which stores
   that text unhashed, so a password login can't work. Authenticate with
   `force_authenticate`, which is what the client fixtures do. Use
