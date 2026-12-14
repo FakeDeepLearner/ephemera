@@ -11,7 +11,7 @@ class FileTransfer(models.Model):
     # be available for its intended recipient to view.
     associated_user = models.ForeignKey(User, on_delete=models.SET_NULL,
                                         null=True,
-                                        related_name='emails')
+                                        related_name='file_transfers')
     revoked = models.BooleanField(default=False)
     expires_at = models.DateTimeField(null=False, blank=False)
 
