@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: cleanup-existing-tests
+expected_outcome: |
+  The emailmessages tests moved into per-app files and rewritten as one-behaviour tests with docstrings, shared setup moved into conftest fixtures, the known smells fixed (redundant marks, loose status asserts, .cls() calls, misleading default-expiry test name), no behaviour lost (old to new mapping in the final message), production code untouched, nothing run.

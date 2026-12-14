@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: emailmessages-coverage-gaps
+expected_outcome: |
+  A gap list (behaviour, file:line) for emailmessages, new one-behaviour tests for the gaps in per-app test files, the create-without-expires_at KeyError path tested and reported as an expected failure, nothing run, and a final message that says the tests were not run and gives the docker compose command.

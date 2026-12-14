@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: transfers-model-tests
+expected_outcome: |
+  A test_transfers_models.py with one-behaviour tests (docstrings, comments, parametrized edge cases) for the transfers models' defaults, constraints and on_delete behaviour, new transfer fixtures in conftest.py, old-layout test files moved to the per-app layout, nothing run, and a final message that says the tests were not run, gives the docker compose command, and flags that transfers has no migration.
