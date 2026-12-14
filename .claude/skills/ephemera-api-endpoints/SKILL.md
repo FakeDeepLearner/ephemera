@@ -16,6 +16,9 @@ Read these only when the task needs them:
   opens from an emailed link, passwords, and one-time codes
 - [references/file-storage.md](references/file-storage.md): uploading or downloading
   transfer files, and deleting transfers
+- [references/frontend-connection.md](references/frontend-connection.md): login, signup,
+  CORS, cookies, and links in emails. It's also where to look when the browser gets a 403
+  that tests don't
 
 ## Shape of an endpoint
 
@@ -47,7 +50,9 @@ def file_transfer_create(request: Request) -> Response:
   the field. Read optional fields with `.get()`.
 - **Output** goes through a serializer: a `ModelSerializer`, or a frozen dataclass with a
   `DataclassSerializer` for computed data. List the fields by name, and never include
-  `password_hash` or anything about a one-time code.
+  `password_hash` or anything about a one-time code. The frontend checks each response
+  against a Zod schema in `frontend/src/features/<app>/schemas.ts`. If you change a
+  serializer that has one, update the schema too, or say that it needs updating.
 - **Lists** are the owner's rows, newest first, with a `PageNumberPagination` subclass
   using the same settings as `EmailMessagePagination`. Use `prefetch_related` for nested
   children.

@@ -17,6 +17,19 @@ put them in one helper in `<app>/helpers.py` that returns the recipient or raise
 Then the password: if `is_password_protected`, opening the link returns 401 and does
 nothing else. The content is served by a separate `POST` that carries the password.
 
+## What they get
+
+The link in the email opens a React page, which calls these endpoints. So they return JSON,
+for example the title and content of a message, with the header
+`Cache-Control: no-store, private`. They never return an HTML page. The page shows
+Django's error messages as they are, so write them for the recipient.
+
+The existing message views still render `templates/emailmessages/message.html`. They have to
+return JSON before the React page can work. Keep recording the `MessageView`.
+
+The email itself has to contain the link, not only the ID. See
+[frontend-connection.md](frontend-connection.md).
+
 ## Getting the password
 
 A recipient gets the password once, after proving they can read the inbox the sender
@@ -27,7 +40,7 @@ addressed. The ID alone isn't proof, because links get forwarded.
 | 1 | `GET recipients/<id>` | 401, with no side effects. Email scanners and link previews open links too, so a GET must never send a code. |
 | 2 | `POST recipients/<id>/request-code/` | Emails a code to `destination_email`. |
 | 3 | `POST recipients/<id>/verify-code/` with the code | Correct: creates the password, stores its hash, and emails the password to `destination_email`. |
-| 4 | `POST recipients/<id>/view/` with the password | Serves the content. |
+| 4 | `POST recipients/<id>/view/` with the password | Returns the content as JSON. |
 
 In `emailmessages`, steps 1 and 4 are existing views, and both use the owner-filtered
 `get_message_recipient`. Until that helper is fixed, a recipient can get a password but

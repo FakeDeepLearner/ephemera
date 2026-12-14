@@ -57,8 +57,10 @@ No code uses storage yet, so the first storage endpoint also needs the following
 whatever is missing in your report:
 
 - a bucket, and an environment variable for its name
-- a CORS rule on the bucket that allows `PUT` and `GET` from the frontend's address. Local
-  silo allows every address by default, so a missing rule only shows up once deployed.
+- a CORS rule on the bucket that allows `PUT` and `GET` from the frontend's address, with
+  `AllowedHeaders: ['content-type']`. The browser sends that header with the zip, and without
+  the entry storage refuses every upload. A bucket with no rule at all works on local silo,
+  which then allows everyone, but not on S3. So set the same rule locally to test it.
 - the S3 variables in `.env.staging` and `.env.prod`, which have none
 - the same variables in CI if tests read them, though tests should patch the storage
   helpers instead
