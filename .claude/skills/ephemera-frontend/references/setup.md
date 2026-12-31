@@ -1,5 +1,9 @@
 # First-time setup
 
+**Done.** The steps are kept for reference. The project differs from them: it uses
+shadcn's `new-york-v4` style and its own theme in `src/index.css`, `src/lib/` is split into
+folders, and the tests and their packages were removed because the user doesn't want them.
+
 The steps below were tried together on this project's Vite starter. Run them in
 `frontend/`, in this order. The user has approved all of these packages.
 
@@ -21,7 +25,7 @@ The steps below were tried together on this project's Vite starter. Run them in
 
    ```
    npx shadcn@latest init -t vite -b radix -p nova -y
-   npx shadcn@latest add input textarea checkbox field table alert-dialog badge sonner skeleton input-otp progress -y
+   npx shadcn@latest add input textarea checkbox field table alert-dialog badge sonner skeleton progress sheet dropdown-menu select -y
    ```
 
 6. **Make dark mode follow the system.** shadcn expects a `.dark` class. In `src/index.css`:
@@ -42,7 +46,7 @@ The steps below were tried together on this project's Vite starter. Run them in
 
 8. **Add `"test": "vitest run"`** to the scripts in `package.json`.
 9. **Remove the starter page:** `src/App.css`, `src/assets/`, and `public/icons.svg`. Set
-   the title in `index.html` to Ephemera.
+   the title in `index.html` to Veilpost.
 10. **Write `App.tsx`:** `QueryClientProvider` with `createQueryClient()`, then
     `RouterProvider`, then `<Toaster />`. Give pages a shared layout with side padding and a
     maximum width, and a page for addresses that don't exist.
@@ -57,7 +61,6 @@ Emails link to some of these, so changing one breaks links that were already sen
 | `/m/:recipientId`, `/t/:recipientId` | a recipient opens a message or a transfer |
 | `/login`, `/signup` | |
 | `/reset-password`, `/reset-password/:key` | ask for a reset, and choose the new password |
-| `/verify-email/:key` | |
 | `/messages`, `/messages/new`, `/transfers`, `/transfers/new` | the sender's pages |
 
 ## Connecting to Django

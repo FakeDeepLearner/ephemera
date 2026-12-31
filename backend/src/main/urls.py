@@ -19,6 +19,9 @@ from django.urls import include, path
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    # Accounts: allauth's headless API, which the React app calls.
+    path('_allauth/', include('allauth.headless.urls')),
     path('api/email-messages/', include('emailmessages.urls')),
     path('api/transfers/', include('transfers.urls')),
+    path('api/users/', include('users.urls')),
 ]

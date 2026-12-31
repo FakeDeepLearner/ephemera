@@ -90,8 +90,9 @@ can't fail are noise.
 - **Counts.** One email per recipient, and one `MessageView` per view.
 - **Nothing on failure.** No email sent and no row created when the request is refused or
   invalid.
-- **Content.** The email contains the recipient ID or password. Use `mailoutbox` with
-  `EMAIL_HOST_USER` set through `monkeypatch`.
+- **Content.** The email contains the recipient's link or password. Use `mailoutbox`, and
+  set `settings.DEFAULT_FROM_EMAIL` to a non-default address when the sender matters. A password is read out with
+  `password_in()` from `tests/mail.py`.
 - **Response headers** that exist for security, such as `Cache-Control` and
   `Referrer-Policy` on rendered messages.
 

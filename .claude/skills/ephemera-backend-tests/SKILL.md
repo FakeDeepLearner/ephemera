@@ -40,24 +40,31 @@ Every test has to work in this environment, so it's worth knowing what it is.
 - **Where tests run.** They run in the compose `backend` service. The container's
   `/ephemera` is the repo's `backend/`. The config is `backend/pytest.toml`
   (`testpaths = ["tests"]`, `DJANGO_SETTINGS_MODULE = "main.settings"`).
-- **Environment variables.** They come from the repo-root `.env.local` through compose's
-  `env_file`.
-  - `backend/.env.local` doesn't exist and isn't needed. Don't create it.
-  - CI writes its own env file with only `DATABASE_URL`, `DJANGO_SECRET_KEY`,
-    `DJANGO_DEBUG`, `DJANGO_SETTINGS_MODULE` and `DJANGO_ALLOWED_HOSTS`. Any other
-    variable a test needs has to come from the test itself.
-  - The email helpers read `EMAIL_HOST_USER`, and **it isn't set anywhere**. A test that
-    lets a real email helper run either patches it or calls
-    `monkeypatch.setenv("EMAIL_HOST_USER", ...)`.
+- **Environment variables.** Every variable the app needs is there when tests run. Compose
+  loads the repo-root `.env.local` into the container (`ENVIRONMENT=local`, Mailpit, S3),
+  and CI writes the same names, with stand-in values, into its own env file in
+  `.github/workflows/tests.yml`.
+  - **Never set or delete an environment variable in a test.** No `monkeypatch.setenv` or
+    `delenv`. Code that reads a variable is tested with the value the environment has.
+    When an assertion needs that value, read it with `os.environ[...]`, as
+    `tests/transfers/test_helpers.py` does for the storage addresses.
+  - A behaviour that only shows with other values, such as another `ENVIRONMENT` or a
+    missing variable, isn't tested. List it under "Gaps left" instead of faking the
+    environment.
+  - When the app starts needing a new variable, the user adds it to `.env.local`, and CI's
+    env file gets it with a stand-in value. Say both in the report.
+  - Locally, `backend/.env.local` doesn't exist and isn't needed. Don't create it.
+  - The email helpers send without a sender, so Django uses `DEFAULT_FROM_EMAIL`. To check
+    the sender, set it through the `settings` fixture and compare (see "Patching").
 - **Test database.** It's PostgreSQL, created fresh for each run.
   - `conftest.py` overrides `django_db_use_migrations` to return `False`, so tables are
     built straight from the current models and migrations never run. A model change with
     no migration still passes every test, and data migrations are never exercised.
   - When models changed, point the user at `makemigrations --check` (CI runs it).
   - Don't add `--reuse-db`.
-- **Email.** `settings.py` configures mail through `MAILERS` (the console backend). Django
-  6.1's test setup replaces every `MAILERS` alias with the locmem backend, so the
-  `mailoutbox` fixture collects whatever `send_mail` sent.
+- **Email.** `settings.py` builds `MAILERS` from the environment (SMTP to Mailpit in
+  compose). Django 6.1's test setup replaces every `MAILERS` alias with the locmem backend,
+  so nothing is sent and the `mailoutbox` fixture collects whatever `send_mail` sent.
 - **Requests run in a transaction.** `ATOMIC_REQUESTS = True`.
   - When a request goes through the test client, Django wraps the view in its own savepoint.
     When DRF turns an exception such as `ApiError` into a response, it marks that savepoint
@@ -66,43 +73,62 @@ Every test has to work in this environment, so it's worth knowing what it is.
     transaction DRF marks for rollback is the test's own. Every query after that fails with
     `TransactionManagementError`.
   - So wrap direct view calls in `transaction.atomic()` (see "Testing views").
-- **Other services.** Never contact silo/S3, redis or mailpit from a test. Patch the client
-  at the place where the code under test looks it up.
+- **allauth.** Account tests call its headless API by path (`/_allauth/browser/v1/...`),
+  as the frontend does, with the plain `client` fixture and `content_type="application/json"`.
+  Its rate limits live in the cache and carry over between tests, so turn them off with
+  `settings.ACCOUNT_RATE_LIMITS = False` (see `tests/users/test_auth.py`). Emailed codes and reset
+  links are read back out of `mailoutbox`, as the helpers there do.
+- **Other services.** Never contact silo/S3 or mailpit from a test. Storage goes through
+  the `storage` fixture. Mail never leaves the locmem backend.
 - **Dependencies.** Don't add test dependencies such as freezegun or factory-boy without
   asking. A change to `requirements.txt` means rebuilding the image.
 
-## Layout: one set of files per app, all in `backend/tests/`
+## Layout: one package per app under `backend/tests/`
 
 ```
 backend/tests/
-├── conftest.py                     # the one shared conftest, fixtures for every app
-├── test_emailmessages_models.py
-├── test_emailmessages_serializers.py
-├── test_emailmessages_helpers.py
-├── test_emailmessages_views.py
-├── test_transfers_models.py
-├── test_users_models.py
-└── ...
+├── __init__.py
+├── conftest.py              # fixtures more than one app uses: users and API clients
+├── mail.py                  # password_in(): the password out of a sent email
+├── emailmessages/
+│   ├── __init__.py
+│   ├── conftest.py          # message, recipient, recipient_with_password
+│   ├── test_models.py
+│   ├── test_serializers.py
+│   ├── test_helpers.py
+│   └── test_views.py
+├── transfers/               # the same files; its conftest.py also has `storage`
+├── users/                   # test_models.py, test_views.py, test_auth.py (allauth's endpoints)
+└── main/                    # test_settings.py
 ```
 
-- **File names.** Use `test_<app>_<layer>.py`, where the layer is `models`, `serializers`,
-  `helpers` or `views` (add others such as `admin` when an app grows them).
+- **Packages.** One per app, named after it, each with an `__init__.py`. Without it, the
+  `test_views.py` of two apps collide when pytest imports them. A new app gets a new
+  package.
+- **File names.** `test_<layer>.py`, where the layer is `models`, `serializers`, `helpers`
+  or `views`. Add others, such as `admin` or `auth`, when an app grows them.
 - **Placement.** A test goes in the file for the code it exercises. A view test belongs in
-  `_views` even if it also touches a model.
+  `test_views.py` even if it also touches a model.
+- **Fixtures.** An app's fixtures go in its package's `conftest.py`. Only fixtures that
+  more than one app uses go in `tests/conftest.py`.
+- **Helpers that aren't fixtures,** such as `password_in`, go in a module directly in
+  `tests/` and are imported as `from tests.mail import password_in`. Don't import from a
+  `conftest.py`.
 
-**Old-layout files.** `test_views.py`, `test_helpers.py` and `test_serializers_and_models.py`
-predate this layout. If any of them still exist, move their tests into the per-app files
-first, then do the task. The user wants the whole suite in this layout.
+**Files in an older layout.** If a test file sits directly in `backend/tests/`, move its
+tests into the packages first, then do the task. The user wants the whole suite in this
+layout.
 
 - **Mapping.**
-  - `test_views.py` → `test_emailmessages_views.py`
-  - `test_helpers.py` → `test_emailmessages_helpers.py`
-  - `test_serializers_and_models.py` → `test_emailmessages_serializers.py` and
-    `test_emailmessages_models.py`. A test whose main subject is the user model goes to
-    `test_users_models.py`.
+  - `test_<app>_<layer>.py` → `<app>/test_<layer>.py`
+  - `test_views.py` → `emailmessages/test_views.py`
+  - `test_helpers.py` → `emailmessages/test_helpers.py`
+  - `test_serializers_and_models.py` → `emailmessages/test_serializers.py` and
+    `emailmessages/test_models.py`. A test whose main subject is the user model goes to
+    `users/test_models.py`.
 - **Moving.** Use `git mv` when a file maps 1:1, so history follows. Bring the imports a
-  moved test needs, and delete the old file once it's empty. No test should end up in two
-  places.
+  moved test needs, move the fixtures only its app uses into that app's `conftest.py`,
+  and delete the old file once it's empty. No test should end up in two places.
 - **Unless the task is a clean-up, the move is only a move.** Don't rewrite the moved tests
   as you go. That keeps the diff easy to review. Say in your final message that you did it.
 
@@ -138,7 +164,7 @@ def test_get_message_recipient_refuses_expired_message(user, message, recipient,
     with patch("emailmessages.helpers.timezone", autospec=True) as frozen_timezone:
         frozen_timezone.now.return_value = frozen_now
         with pytest.raises(ApiError) as error:
-            get_message_recipient(recipient.recipient_id, user)
+            get_message_recipient(recipient.recipient_id)
 
     assert error.value.status_code == status.HTTP_403_FORBIDDEN
     # The message text proves the expiry check refused it, not the revoked check.
@@ -202,7 +228,7 @@ The rules behind it:
 
 ## Fixtures
 
-`backend/tests/conftest.py` already has:
+`backend/tests/conftest.py` has the fixtures every app uses:
 
 | Fixture | Gives you |
 |---|---|
@@ -210,21 +236,31 @@ The rules behind it:
 | `user` | `owner@example.com` |
 | `authenticated_client` | `api_client`, force-authenticated as `user` |
 | `unauthenticated_client` | an `APIClient` with no authentication |
-| `message` | an `EmailMessage` owned by `user` that expires in 1 hour |
-| `recipient` | an unprotected recipient of `message` |
-| `protected_recipient` | a password-protected recipient whose password is `correct-password` |
 | `other_user` | a second account, for ownership tests |
+| `other_client` | an `APIClient` logged in as `other_user` |
+
+`emailmessages/conftest.py`:
+
+| Fixture | Gives you |
+|---|---|
+| `message` | an `EmailMessage` owned by `user` that expires in 1 hour |
+| `recipient` | a recipient of `message` who hasn't asked for their password yet |
+| `recipient_with_password` | one who has received their password, `correct-password` |
+
+`transfers/conftest.py`:
+
+| Fixture | Gives you |
+|---|---|
 | `transfer` | a `FileTransfer` owned by `user` that was sent and expires in 1 hour |
 | `stored_file`, `pending_file` | a file of `transfer` that was uploaded, and one that wasn't |
-| `transfer_recipient` | an unprotected recipient of `transfer` |
-| `protected_transfer_recipient` | one who has their password, `correct-password` |
-| `locked_transfer_recipient` | a protected one who hasn't asked for a password yet |
-| `storage` | a stand-in for S3: set `storage.sizes[key]`, read `storage.deleted` |
-| `email_sender` | sets `EMAIL_HOST_USER`, for tests that use `mailoutbox` |
+| `transfer_recipient` | a recipient of `transfer` who hasn't asked for their password yet |
+| `transfer_recipient_with_password` | one who has received their password, `correct-password` |
+| `storage` | a stand-in for S3: set `storage.sizes[key]`, read `storage.deleted` and `storage.addresses` (the address each call asked for) |
 
 - **Reuse before adding.**
-  - Put a new fixture that more than one test file could use in `conftest.py`, next to
-    the existing ones and in the same style.
+  - Put a new fixture in the `conftest.py` of the app whose tests use it, next to the
+    existing ones and in the same style. Only one that several apps use goes in
+    `tests/conftest.py`.
   - Request `db`, and import models **inside the fixture body**, as the existing fixtures
     do.
   - Name the fixture after the thing it returns.
@@ -234,6 +270,10 @@ The rules behind it:
   that text unhashed, so a password login can't work. Authenticate with
   `force_authenticate`, which is what the client fixtures do. Use
   `User.objects.create_user(...)` only when the test is about passwords.
+- **Signing links needs no fixture.** The real S3 client signs locally from the
+  environment's settings, so tests of link contents call the helpers without `storage`.
+  Anything that would reach storage itself, such as checking or deleting a file, needs
+  `storage`.
 - **Leave `pytest_configure` and the `django_db_use_migrations` override alone** unless the
   user asks. Both change how every test in the suite is set up.
 
@@ -271,16 +311,37 @@ model, serializer, helper with patching, and view.
 
 ## Patching
 
-Patch a name **where it is looked up**, not where it's defined. For example, the create
-view does `from ..helpers import send_recipient_id_email`, so the target is
-`emailmessages.views.message_common.send_recipient_id_email`. Inside `helpers.py`, the
+**Patch as little as possible.** Don't use `monkeypatch` at all. `unittest.mock.patch` is
+only for what a test can't control any other way:
+- the clock, at an exact boundary (see "Time")
+- a failure, such as `send_mail` raising to test the 503
+- storage, which no test may contact (the `storage` fixture does it)
+
+Never patch a name a fixture already patches, such as `get_storage_client` under `storage`:
+`autospec` refuses to spec a mock. Read what the fixture records instead.
+
+Everything else runs for real:
+- **A generated password** is read out of the email with `password_in(mail)` from
+  `tests/mail.py`. Don't patch `secrets`. To prove the email holds the working password,
+  `check_password(password_in(sent), recipient.password_hash)`.
+- **That nothing was sent** is `mailoutbox == []`, not a patched `send_mail`.
+- **A setting a test has to vary** goes through pytest-django's `settings` fixture, never
+  through the environment. That's how a test proves a value comes from a setting: locally
+  `FRONTEND_URL` and `DEFAULT_FROM_EMAIL` are the defaults in settings.py, so a link or
+  sender hard-coded to the default would pass against them. Set a value that isn't the
+  default, such as `settings.DEFAULT_FROM_EMAIL = "sender@example.com"`, and assert that.
+
+When a patch is needed, patch a name **where it is looked up**, not where it's defined. For example, the create
+view does `from ..helpers import send_message_link_email`, so the target is
+`emailmessages.views.message_common.send_message_link_email`. Inside `helpers.py`, the
 target is `emailmessages.helpers.send_mail`.
 
 Pass `autospec=True` so that a call with the wrong arguments fails.
 
 When the email's content is what you're testing, don't patch. Let the real helper send:
 
-1. Call `monkeypatch.setenv("EMAIL_HOST_USER", "sender@example.com")`.
+1. If the sender matters, set `settings.DEFAULT_FROM_EMAIL = "sender@example.com"` first
+   and assert `sent.from_email == "sender@example.com"`.
 2. Assert on `mailoutbox`: the recipient, the subject, and the body containing the ID or
    password.
 
@@ -395,7 +456,7 @@ Bugs that tests in this codebase tend to uncover:
      commands. They're run from the repo root, and Docker Desktop must be running:
 
      ```
-     docker compose run --rm backend python -m pytest tests/<file>.py -q --tb=short
+     docker compose run --rm backend python -m pytest tests/<app>/ -q --tb=short
      docker compose run --rm backend python -m pytest -q --tb=short
      ```
 

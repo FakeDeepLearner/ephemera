@@ -1,11 +1,13 @@
 # Uploading a transfer
 
+The steps below are built in `features/transfers/upload.ts` (`UploadSession`).
+
 The browser sends each file straight to storage. Django only hands out the addresses. Its
 side is in `ephemera-api-endpoints/references/file-storage.md`.
 
 1. **Check.** Each file is between 1 byte and 5 GB. Say which one isn't before anything is
    sent.
-2. **Create.** Send the recipients, and each file's `name` and `size`. Django returns the
+2. **Create.** Send the recipients, and each file's `file_name` and `file_size`. Django returns the
    transfer and `uploads`, one URL per file **in the order you sent them**. Match them by
    position, because two files can have the same name.
 3. **Send.** `PUT` each file to its URL with `XMLHttpRequest`, because `fetch` can't report

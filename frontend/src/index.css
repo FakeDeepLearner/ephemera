@@ -1,111 +1,327 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/geist";
+
+/* Dark is the default. lib/theme.ts puts data-theme on <html> for people who chose light. */
+@custom-variant dark (&:where(:root:not([data-theme='light']) *));
+
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+/* Ink and teal. --primary is the one accent colour, and the light in the dark. --accent is only
+   the quiet hover tint that shadcn's components call by that name.
+   --card and --popover have to stay solid: the veil is mixed from --card, and text would show
+   through it otherwise. */
 :root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
-  --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
+  color-scheme: dark;
+  --radius: 0.625rem;
+  --background: #05090e;
+  --foreground: #eaf2f4;
+  --card: #0b131b;
+  --card-foreground: #eaf2f4;
+  --popover: #101b25;
+  --popover-foreground: #eaf2f4;
+  --primary: #56d3c4;
+  --primary-foreground: #03110f;
+  --secondary: #15222d;
+  --secondary-foreground: #eaf2f4;
+  --muted: #111c26;
+  --muted-foreground: #94a7b3;
+  --accent: #172632;
+  --accent-foreground: #eaf2f4;
+  --destructive: #ff7a76;
+  --border: #1c2b37;
+  --input: #33475a;
+  --ring: #56d3c4;
+  /* The surfaces: the bright upper edge, the light they catch, and how they cast a shadow. */
+  --edge: rgb(190 245 236 / 0.13);
+  --sheen: rgb(86 211 196 / 0.09);
+  --lift: 0 1px 1px rgb(0 0 0 / 0.5), 0 24px 60px -24px rgb(0 0 0 / 0.9);
+  --halo: rgb(86 211 196 / 0.4);
+  --beam: rgb(86 211 196 / 0.36);
+  --grain: 0.05;
+}
 
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
+:root[data-theme='light'] {
+  color-scheme: light;
+  --background: #e9f0f1;
+  --foreground: #0c1b23;
+  --card: #ffffff;
+  --card-foreground: #0c1b23;
+  --popover: #ffffff;
+  --popover-foreground: #0c1b23;
+  --primary: #0b6e66;
+  --primary-foreground: #ffffff;
+  --secondary: #dfe9eb;
+  --secondary-foreground: #0c1b23;
+  --muted: #e6eef0;
+  --muted-foreground: #475a65;
+  --accent: #dfe9eb;
+  --accent-foreground: #0c1b23;
+  --destructive: #b42318;
+  --border: #cddadd;
+  --input: #a9bac1;
+  --ring: #0b6e66;
+  --edge: rgb(255 255 255 / 0.95);
+  --sheen: rgb(11 110 102 / 0.05);
+  --lift: 0 1px 2px rgb(9 48 52 / 0.08), 0 22px 44px -22px rgb(9 48 52 / 0.38);
+  --halo: rgb(11 110 102 / 0.24);
+  --beam: rgb(20 150 138 / 0.26);
+  --grain: 0.05;
+}
 
-  font: 18px/145% var(--sans);
-  letter-spacing: 0.18px;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-
-  @media (max-width: 1024px) {
-    font-size: 16px;
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
+/* --- The veil: the logo's strips, used wherever something is hidden or revealed --- */
+@theme inline {
+  --color-envelope-back: color-mix(in oklab, var(--primary) 70%, var(--foreground));
+  --color-envelope-flap: color-mix(in oklab, var(--primary) 82%, var(--card));
+  --shadow-lift: var(--lift);
+}
+
+@layer components {
+  /* One light above every page, falling through the strips of the logo. */
+  .backdrop {
+    position: relative;
+    isolation: isolate;
+  }
+  .backdrop::before,
+  .backdrop::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+  }
+  .backdrop::before {
+    background:
+      linear-gradient(
+        97deg,
+        transparent 34%, var(--beam) 34.2% 43%, transparent 43.2% 45%, var(--beam) 45.2% 52%, transparent 52.2% 55%,
+        var(--beam) 55.2% 60%, transparent 60.2% 64%, var(--beam) 64.2% 67.5%, transparent 67.7% 72%,
+        var(--beam) 72.2% 74%, transparent 74.2% 79%, var(--beam) 79.2% 80%, transparent 80.2%
+      ),
+      radial-gradient(70rem 36rem at 58% -14rem, var(--beam), transparent 75%);
+    mask-image: radial-gradient(76rem 40rem at 56% -9rem, #000, rgb(0 0 0 / 0.35) 45%, transparent 78%);
+  }
+  .backdrop::after {
+    opacity: var(--grain);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .6 0 0 0 0 .7 0 0 0 0 .7 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
-  #social .button-icon {
-    filter: invert(1) brightness(2);
+  /* A solid surface that catches the light along its upper edge. */
+  .surface {
+    background: linear-gradient(170deg, var(--sheen), transparent 45%), var(--card);
+    border: 1px solid var(--border);
+    box-shadow: inset 0 1px 0 var(--edge), var(--lift);
+  }
+  /* See-through, so only for what floats above the page: each one costs a blur. */
+  .glass {
+    background: color-mix(in oklab, var(--background) 62%, transparent);
+    backdrop-filter: blur(18px) saturate(1.5);
+  }
+
+  /* Follows the mouse over a card. SentItems sets --x and --y. */
+  .spotlight::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transition: opacity 400ms;
+    background: radial-gradient(22rem circle at var(--x, 50%) var(--y, 0%), var(--sheen), transparent 70%);
+  }
+  .spotlight:hover::before {
+    opacity: 1;
+  }
+
+  /* Light through the strips. The ones that are off are closed. */
+  .shafts {
+    @apply pointer-events-none absolute inset-y-0 right-0 flex w-3/5 gap-[1.6%];
+    mask-image: linear-gradient(100deg, transparent, #000 75%);
+  }
+  .shafts > span {
+    position: relative;
+    flex: calc(0.3 + var(--share)) 1 0;
+    background: color-mix(in oklab, var(--foreground) 4%, transparent);
+  }
+  .shafts > span::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(178deg, var(--halo), transparent 82%);
+    opacity: 0;
+    transform: scaleY(0);
+    transform-origin: top;
+    transition: opacity 500ms, transform 800ms cubic-bezier(0.7, 0, 0.2, 1);
+    transition-delay: calc(var(--i) * 45ms);
+  }
+  .shafts > span[data-lit='true']::after {
+    opacity: 1;
+    transform: none;
+  }
+
+  .veil {
+    @apply pointer-events-none absolute inset-0 flex;
+  }
+  .veil > span {
+    flex: calc(0.25 + var(--share)) 1 0;
+    /* Solid, so nothing can be read through it. The overlap hides hairlines between strips. */
+    background: color-mix(in oklab, var(--primary) calc(25% + var(--share) * 75%), var(--card));
+    margin-right: -1px;
+    transform: scaleY(0);
+    transform-origin: top;
+    transition: transform 620ms cubic-bezier(0.7, 0, 0.2, 1);
+    transition-delay: calc(var(--i) * 38ms);
+  }
+  .veil[data-closed='true'] > span {
+    transform: scaleY(1);
+  }
+  .veil[data-lifting='true'] > span {
+    transform-origin: bottom;
+    animation: veil-lift 760ms cubic-bezier(0.7, 0, 0.2, 1) both;
+    animation-delay: calc(260ms + var(--i) * 60ms);
+  }
+
+  /* The start page, whose scrolling sets --seal from 0 (open) to 1 (closed). */
+  .veil[data-scrubbed='true'] {
+    transition: filter 700ms;
+  }
+  /* Revoked: closed, and the light is out. */
+  .veil[data-dark='true'] {
+    filter: saturate(0.45) brightness(0.42);
+  }
+  .veil[data-scrubbed='true'] > span {
+    transition: none;
+    transform: scaleY(clamp(0, calc(var(--seal) * 1.6 - var(--i) * 0.05), 1));
+  }
+  /* --enter goes from 0 to 1 while the letter moves from below the headline to its place. */
+  .stage-letter {
+    /* Low enough to clear the headline and button on short screens too. */
+    --from-y: max(33svh, calc(36rem - 36svh));
+    --to-x: 0vw;
+    --to-y: 11svh;
+    transform:
+      translate(calc(var(--enter) * var(--to-x)), calc((1 - var(--enter)) * var(--from-y) + var(--enter) * var(--to-y)))
+      perspective(1400px) rotateX(calc((1 - var(--enter)) * 34deg));
+  }
+  @media (min-width: 64rem) {
+    .stage-letter {
+      --to-x: min(23vw, 18rem);
+      --to-y: 0svh;
+    }
+  }
+
+  [data-slot='button'][data-variant='default'] {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), 0 8px 30px -8px var(--halo);
+    transition: box-shadow 250ms, background-color 250ms, translate 250ms;
+  }
+  [data-slot='button'][data-variant='default']:hover {
+    translate: 0 -1px;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), 0 14px 40px -6px var(--halo);
+  }
+  [data-slot='alert-dialog-overlay'],
+  [data-slot='sheet-overlay'] {
+    background: color-mix(in oklab, #020508 62%, transparent);
+    backdrop-filter: blur(7px);
+  }
+  [data-slot='alert-dialog-content'] {
+    background: linear-gradient(170deg, var(--sheen), transparent 45%), var(--popover);
+    box-shadow: inset 0 1px 0 var(--edge), var(--lift), 0 0 90px -30px var(--halo);
+  }
+
+  [data-sonner-toaster] {
+    font-family: inherit !important;
+  }
+
+  .rise {
+    animation: rise 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    animation-delay: calc(var(--i, 0) * 55ms);
+  }
+
+  .envelope-flap {
+    transform-box: fill-box;
+    transform-origin: top;
+  }
+  .envelope:not([data-sending='true']) .envelope-letter {
+    transform: translateY(40px);
+  }
+  .envelope[data-sending='true'] .envelope-letter {
+    animation: letter-in 800ms 200ms cubic-bezier(0.6, 0, 0.2, 1) both;
+  }
+  .envelope[data-sending='true'] .envelope-flap {
+    animation: flap-close 520ms 900ms cubic-bezier(0.6, 0, 0.2, 1) both;
+  }
+  .envelope[data-sending='true'] .envelope-strips {
+    animation: strips-pass 700ms 1300ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   }
 }
 
-#root {
-  width: 1126px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
+@keyframes veil-lift {
+  from { transform: scaleY(1); }
+  to { transform: scaleY(0); }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(14px); }
+}
+@keyframes letter-in {
+  from { transform: translateY(-22px); }
+  to { transform: translateY(40px); }
+}
+@keyframes flap-close {
+  from { transform: scaleY(-0.7); }
+  to { transform: scaleY(1); }
+}
+@keyframes strips-pass {
+  from { transform: translateX(110px); }
+  to { transform: translateX(0); }
 }
 
-body {
-  margin: 0;
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 220ms;
 }
 
-h1,
-h2 {
-  font-family: var(--heading);
-  font-weight: 500;
-  color: var(--text-h);
-}
-
-h1 {
-  font-size: 56px;
-  letter-spacing: -1.68px;
-  margin: 32px 0;
-  @media (max-width: 1024px) {
-    font-size: 36px;
-    margin: 20px 0;
+/* Everything ends up where it belongs, only without the movement. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    transition-delay: 0ms !important;
   }
-}
-h2 {
-  font-size: 24px;
-  line-height: 118%;
-  letter-spacing: -0.24px;
-  margin: 0 0 8px;
-  @media (max-width: 1024px) {
-    font-size: 20px;
-  }
-}
-p {
-  margin: 0;
-}
-
-code,
-.counter {
-  font-family: var(--mono);
-  display: inline-flex;
-  border-radius: 4px;
-  color: var(--text-h);
-}
-
-code {
-  font-size: 15px;
-  line-height: 135%;
-  padding: 4px 8px;
-  background: var(--code-bg);
 }

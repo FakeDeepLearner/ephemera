@@ -27,7 +27,7 @@ def email_recipient_revoke(request: Request, recipient_id: uuid.UUID) -> Respons
             associated_message__associated_user=user
         ))
         recipient.revoked = not recipient.revoked
-        recipient.save()
+        recipient.save(update_fields=['revoked'])
     except EmailMessageRecipient.DoesNotExist:
         raise ApiError(
             message = 'This message recipient either does not exist or '
@@ -76,8 +76,7 @@ def email_message_delete(request: Request, message_id: uuid.UUID) -> Response:
             status_code = status.HTTP_404_NOT_FOUND
         )
 
-    return Response({"message": "Message deleted successfully."},
-                    status=status.HTTP_204_NO_CONTENT)
+    return Response(status=status.HTTP_204_NO_CONTENT)
 
 @api_view(['DELETE'])
 @permission_classes([IsAuthenticated])
@@ -96,4 +95,4 @@ def email_message_recipient_delete(request: Request, recipient_id: uuid.UUID) ->
             status_code = status.HTTP_404_NOT_FOUND
         )
 
-    return Response({"message": "Recipient deleted successfully."}, status=status.HTTP_204_NO_CONTENT)
+    return Response(status=status.HTTP_204_NO_CONTENT)

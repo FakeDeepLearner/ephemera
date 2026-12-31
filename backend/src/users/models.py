@@ -3,7 +3,6 @@ import uuid
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.contrib.auth.models import PermissionsMixin
 from django.db import models
-from django.contrib.auth.models import AbstractUser
 
 # Create your models here.
 
@@ -40,6 +39,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     email = models.EmailField(unique = True, blank = False, null = False)
     created_at = models.DateTimeField(auto_now_add = True)
     is_staff = models.BooleanField(default = False)
+    # A real field, so that create_superuser(is_active=True) works and an account can be
+    # switched off without deleting it.
+    is_active = models.BooleanField(default = True)
 
     objects = CustomUserManager()
     USERNAME_FIELD = 'email'

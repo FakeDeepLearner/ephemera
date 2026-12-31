@@ -1,0 +1,9 @@
+{% comment %}
+Overrides allauth's wrapper around every account email. allauth's own greets with the site's
+name and ends with its domain, which here is the API's host, not something people use.
+{% endcomment %}{% autoescape off %}Hello from Veilpost!
+
+{% block content %}{% endblock content %}
+
+Thank you for using Veilpost!
+{% endautoescape %}

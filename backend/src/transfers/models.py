@@ -43,24 +43,11 @@ class FileTransferRecipient(models.Model):
     recipient_id = models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True)
     destination_email = models.EmailField(blank=False, null=False)
 
-    # These fields are used to store the password hash and the timestamp when the password was created.
-    # The password hash is null when the recipient is first created.
-    # The password will be created when the secret is viewed for the first time.
-    # When the message is first reviewed by the recipient,
-    # the password_created_at will be set to the current timestamp.
-    # After that, the password will not be viewable/obtainable again by anyone.
+    # Every recipient needs a password, and it is the only way to the files. It doesn't
+    # exist until the recipient asks for it. Then it is created, emailed to destination_email
+    # and only its hash is kept. From that moment on, it can never be created or sent again.
     password_hash = models.CharField(null=True, default=None)
     password_created_at = models.DateTimeField(null=True, default=None)
-
-    is_password_protected = models.BooleanField()
-
-    # Before the password is sent, the recipient has to enter a code that we email to them.
-    # These fields belong to the latest code. codes_sent counts all of them, because a
-    # recipient only ever gets a few.
-    code_hash = models.CharField(null=True, default=None)
-    code_expires_at = models.DateTimeField(null=True, default=None)
-    code_failed_attempts = models.PositiveSmallIntegerField(default=0)
-    codes_sent = models.PositiveSmallIntegerField(default=0)
 
     associated_transfer = models.ForeignKey(FileTransfer, on_delete=models.CASCADE,
                                             null=True,

@@ -52,12 +52,23 @@ jobs:
 
       - name: Write environment variables
         run: |
+          # The tests expect every variable the compose stack's .env.local has. The mail and
+          # storage values are stand-ins: tests never connect to either.
           cat > .env.local <<'ENV'
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/ephemera
           DJANGO_SECRET_KEY=ci-only-key-not-used-anywhere-else
           DJANGO_DEBUG=false
           DJANGO_SETTINGS_MODULE=main.settings
           DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1
+          ENVIRONMENT=local
+          EMAIL_HOST=mailpit
+          EMAIL_PORT=1025
+          S3_BUCKET_URL=http://silo:9000
+          S3_PUBLIC_URL=http://localhost:9000
+          S3_BUCKET_NAME=ephemera-ci
+          S3_REGION_NAME=us-east-1
+          AWS_ACCESS_KEY_ID=ci-access-key
+          AWS_SECRET_ACCESS_KEY=ci-secret-key
           ENV
 
       - name: Django system checks

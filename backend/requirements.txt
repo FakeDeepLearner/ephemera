@@ -10,5 +10,7 @@ pytest-dotenv
 types-PyYAML
 djangorestframework-dataclasses
 psycopg[binary]
-django-allauth[account,socialaccount,mfa,headless]
+django-allauth[headless]
+django-cors-headers
+django-anymail[resend]
 boto3

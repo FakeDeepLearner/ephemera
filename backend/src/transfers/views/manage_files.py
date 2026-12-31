@@ -1,3 +1,8 @@
+"""
+Uploading the files of a transfer. File bytes never pass through Django: the browser uploads
+each file straight to storage with the link it was given, and Django only checks afterwards
+that every file arrived.
+"""
 import uuid
 from functools import partial
 from typing import cast
@@ -14,39 +19,35 @@ from users.models import User
 from utils import ApiError
 
 from ..helpers import (
+    check_transfer_not_expired,
     create_uploads,
     delete_from_storage_on_commit,
     get_owned_transfer,
     has_arrived_in_storage,
     send_files_added_email,
-    send_files_received_email
+    send_files_received_email,
 )
-from ..models import FileTransfer, StoredFile
+from ..models import StoredFile
 from ..serializers import (
     FileTransferSerializer,
     StoredFilesCreateSerializer,
     TransferUploadSerializer,
-    UploadCompleteSerializer
+    UploadCompleteSerializer,
 )
-
-
-def check_not_expired(transfer: FileTransfer) -> None:
-    if transfer.expires_at <= timezone.now():
-        raise ApiError(
-            message='This transfer has expired, so nobody could download the files.',
-            status_code=status.HTTP_403_FORBIDDEN,
-        )
 
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def file_transfer_add_files(request: Request, transfer_id: uuid.UUID) -> Response:
-    """Recipients see the new files once file_transfer_complete has been called."""
+    """
+    Works like the first step of file_transfer_create, for a transfer that already exists.
+    Recipients see the new files once file_transfer_complete has been called.
+    """
     input_serializer = StoredFilesCreateSerializer(data=request.data)
     input_serializer.is_valid(raise_exception=True)
 
     transfer = get_owned_transfer(transfer_id, cast(User, request.user))
-    check_not_expired(transfer)
+    check_transfer_not_expired(transfer)
     uploads = create_uploads(transfer, input_serializer.validated_data['files'])
 
     output_serializer = TransferUploadSerializer({'transfer': transfer, 'uploads': uploads})
@@ -57,17 +58,21 @@ def file_transfer_add_files(request: Request, transfer_id: uuid.UUID) -> Respons
 @permission_classes([IsAuthenticated])
 def file_transfer_complete(request: Request, transfer_id: uuid.UUID) -> Response:
     """
-    The browser calls this after uploading, both for a new transfer and for files added later.
-    The files become available to recipients only if all of them really are in storage.
+    The last step, both for a new transfer and for files added later. All or nothing: the
+    waiting files become available to recipients only if every one of them is in storage.
+    The first time, every recipient is emailed their link. After that, only if the sender
+    asks for it.
     """
     input_serializer = UploadCompleteSerializer(data=request.data)
     input_serializer.is_valid(raise_exception=True)
 
+    # The row stays locked, so that two calls at the same time can't both email everyone.
     transfer = get_owned_transfer(transfer_id, cast(User, request.user))
-    check_not_expired(transfer)
+    check_transfer_not_expired(transfer)
 
     waiting = list(transfer.files.filter(uploaded_at__isnull=True))
     if not waiting:
+        # Otherwise calling this again would email the recipients again.
         raise ApiError(
             message='There are no uploads left to complete.',
             status_code=status.HTTP_403_FORBIDDEN,
@@ -98,12 +103,14 @@ def file_transfer_complete(request: Request, transfer_id: uuid.UUID) -> Response
     if should_notify:
         send_email = send_files_received_email if is_first_time else send_files_added_email
         for recipient in transfer.recipients.filter(revoked=False):
-            # robust: an address that doesn't work must not stop the emails to the others.
+            # After the commit, so that a failed request emails nobody. robust, so that one
+            # address that doesn't work doesn't stop the emails to the others.
             transaction.on_commit(
                 partial(send_email, recipient.destination_email, recipient.recipient_id),
                 robust=True,
             )
 
+    # The new state, so that the frontend doesn't have to ask for it again.
     return Response(FileTransferSerializer(transfer).data, status=status.HTTP_200_OK)
 
 

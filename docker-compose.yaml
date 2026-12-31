@@ -40,6 +40,37 @@ services:
       timeout: 10s
       retries: 3
 
+  # Creates the bucket the backend stores files in, with the CORS rule that lets the React
+  # app upload to it and download from it. It runs each time the stack starts, then exits.
+  # Running it again changes nothing. The names and keys come from .env.local, the same ones
+  # the backend uses.
+  silo-setup:
+    image: pgsty/silo:RELEASE.2026-11-09T00-00-00Z
+    container_name: ephemera-silo-setup
+    restart: "no"
+    env_file:
+      - .env.local
+    depends_on:
+      silo:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    # $$ keeps compose from filling these in itself; the container's shell does.
+    command:
+      - |
+        set -e
+        mc alias set local "$$S3_BUCKET_URL" "$$AWS_ACCESS_KEY_ID" "$$AWS_SECRET_ACCESS_KEY"
+        mc mb --ignore-existing "local/$$S3_BUCKET_NAME"
+        mc cors set "local/$$S3_BUCKET_NAME" - <<XML
+        <CORSConfiguration>
+          <CORSRule>
+            <AllowedOrigin>$${FRONTEND_URL:-http://localhost:5173}</AllowedOrigin>
+            <AllowedMethod>PUT</AllowedMethod>
+            <AllowedMethod>GET</AllowedMethod>
+            <AllowedHeader>content-type</AllowedHeader>
+          </CORSRule>
+        </CORSConfiguration>
+        XML
+
   mailpit:
     image: axllent/mailpit:latest
     container_name: ephemera-mailpit
@@ -68,10 +99,10 @@ services:
           condition: service_healthy
         mailpit:
            condition: service_started
-        redis:
-          condition: service_started
         silo:
           condition: service_healthy
+        silo-setup:
+          condition: service_completed_successfully
     ports:
       - "8000:8000"
     # This ensures that any updates made to the code
@@ -79,16 +110,7 @@ services:
     volumes:
       - ./backend:/ephemera
 
-  redis:
-    image: redis:latest
-    container_name: ephemera-redis
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-
 volumes:
     postgres_data:
     mailpit-data:
-    redis_data:
     silo-data:

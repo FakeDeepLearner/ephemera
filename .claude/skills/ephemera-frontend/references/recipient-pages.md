@@ -4,46 +4,43 @@ A recipient opens `/m/<recipient_id>` or `/t/<recipient_id>` from an email. They
 account, so these pages sit outside the sender layout and never ask who is logged in. The
 rules on the Django side are in `ephemera-api-endpoints/references/recipient-access.md`.
 
-## Nothing happens until someone clicks
+## Every recipient needs a password
 
-Opening the page sends no request. It says that someone sent a message or files, and offers
-one button, such as "Open message".
-
-- Opening a message is recorded as a view, and a download URL as a download.
-- A recipient gets three codes in total, ever. In development React runs effects twice, so
-  an effect that requests a code would use up two of them.
-- Email scanners open links too, and some run JavaScript.
-
-For the same reason, **opening, downloading and requesting a code are mutations, not
-queries**, even where the request is a `GET`. A query would repeat by itself when the window
-gets focus or a request fails. Set `gcTime: 0`, so the content doesn't stay in memory after
-the page is left.
+There's no unprotected message or transfer. The recipient asks for the password on this
+page, it's emailed to the address the sender entered, and it's sent **once, ever**. The
+password is never shown on the page.
 
 ## The steps
 
 | Step | Request | Then |
 |---|---|---|
-| Open | `GET recipients/<id>` | content, or 401: a password is needed |
-| Enter the password | `POST recipients/<id>/view/` | content, or 400: wrong password |
-| Ask for a code | `POST recipients/<id>/request-code/` | a code is emailed |
-| Enter the code | `POST recipients/<id>/verify-code/` | the password is emailed: back to the password step |
+| Load the page | `GET recipients/<id>/` | `{"password_requested": false}`: show "Request the password". `true`: show the password field. Or 404/403 if the link doesn't work. |
+| Request the password | `POST recipients/<id>/request-password/` | 200: it's on its way to the same inbox, so show the password field. 403: it was already sent. 503: the email failed, offer another try. |
+| Enter the password | `POST recipients/<id>/view/` `{"password"}` | message: `{title, content}`. Transfer: `{expires_at, files}`. 400: wrong or empty password. |
+| Transfers: download | `POST recipients/<id>/files/<file_id>/download/` or `files/download/` `{"password"}` | download links, see below |
 
-At the password step, offer both ways on: entering the password, and "I don't have a
-password yet", which leads to the code. The code is six digits, so use shadcn's `InputOTP`.
-Once it's accepted, say that the password is on its way to the same inbox. It's never shown
-on the page.
+- **Loading the status is a query.** It has no side effects, so it can run when the page
+  opens.
+- **Requesting the password, viewing and downloading are mutations.** Viewing a message is
+  recorded as a view, and each download URL as a download. A query would repeat by itself
+  when the window gets focus or a request fails. Set `gcTime: 0`, so the content doesn't stay
+  in memory after the page is left.
+- Email scanners open links too, and some run JavaScript. So nothing beyond the status may
+  happen without a click. In development React runs effects twice, so an effect that
+  requested the password would send two requests.
 
-**Say what the limits are before they bite.** None of these can be undone by the recipient:
+On the "request the password" step, also offer "I already have my password", which goes
+straight to the password field. The status can say `false` while the email is still on its
+way, and the recipient may be on another device.
 
-- A code lasts 5 minutes and allows 3 tries. There are 3 codes in total.
-- The password is sent once. If it's lost, the sender has to send everything again.
-- Before sending another code, say that it replaces the last one and that only three are
-  ever sent. The button is disabled while the request runs.
+**Say what the limit is before it bites.** The password is sent once. If it's lost, the
+sender has to send everything again. Say so next to the button, and disable the button while
+the request runs.
 
 ## When it's refused
 
 - **404, 403, or 400:** show Django's message. It says whether the link was revoked, has
-  expired or is locked. A 403 ends the flow, so remove the form instead of inviting another
+  expired, or whether the password was already sent. A 403 ends the flow, so remove the form instead of inviting another
   try.
 - **A 403 here never means "log in".** Don't send a recipient to the login page.
 - **No connection or a 500:** keep what was typed and offer another try.

@@ -7,9 +7,11 @@ from django.utils import timezone
 from rest_framework import serializers
 from rest_framework_dataclasses.serializers import DataclassSerializer
 
+from utils.sent_items import FILTERS, ItemActivitySerializer, ListQuerySerializer
+
 from .models import FileTransfer, FileTransferRecipient, StoredFile
 
-# The most that S3 accepts in a single upload.
+# The most that S3 and S3-compatible services accept in a single upload.
 MAX_FILE_SIZE = 5 * 1024 ** 3
 
 
@@ -22,8 +24,8 @@ class StoredFileSerializer(serializers.ModelSerializer):
 class FileTransferRecipientSerializer(serializers.ModelSerializer):
     class Meta:
         model = FileTransferRecipient
-        fields = ['recipient_id', 'destination_email',
-                  'is_password_protected', 'password_created_at', 'revoked']
+        # password_created_at tells the sender whether the recipient has asked for it yet.
+        fields = ['recipient_id', 'destination_email', 'password_created_at', 'revoked']
 
 
 class FileTransferSerializer(serializers.ModelSerializer):
@@ -36,9 +38,30 @@ class FileTransferSerializer(serializers.ModelSerializer):
                   'recipients', 'files']
 
 
+class FileTransferListQuerySerializer(ListQuerySerializer):
+    # Unlike messages, transfers can be waiting for their files.
+    filter = serializers.ChoiceField(choices=(*FILTERS, 'unsent'), required=False)
+
+
+class RecipientWithOpensSerializer(FileTransferRecipientSerializer):
+    # Annotated by the details view. An open is a download here.
+    open_count = serializers.IntegerField(read_only=True)
+    last_opened_at = serializers.DateTimeField(read_only=True, allow_null=True)
+
+    class Meta(FileTransferRecipientSerializer.Meta):
+        fields = [*FileTransferRecipientSerializer.Meta.fields, 'open_count', 'last_opened_at']
+
+
+class FileTransferWithOpensSerializer(FileTransferSerializer):
+    recipients = RecipientWithOpensSerializer(many=True, read_only=True)
+
+
+class FileTransferDetailSerializer(ItemActivitySerializer):
+    transfer = FileTransferWithOpensSerializer()
+
+
 class FileTransferRecipientCreateSerializer(serializers.Serializer):
     destination_email = serializers.EmailField()
-    is_password_protected = serializers.BooleanField()
 
 
 class StoredFileCreateSerializer(serializers.Serializer):
@@ -71,6 +94,14 @@ class FileTransferCreateSerializer(StoredFilesCreateSerializer):
     def validate_expires_at(self, value: datetime) -> datetime:
         if value <= timezone.now():
             raise serializers.ValidationError('The expiry date must be in the future.')
+        return value
+
+    def validate_recipients(self, value: list[dict]) -> list[dict]:
+        # Otherwise the same inbox would get two emails, each with its own link and password.
+        # Mail providers treat addresses case-insensitively, so this does too.
+        addresses = [recipient['destination_email'].casefold() for recipient in value]
+        if len(set(addresses)) != len(addresses):
+            raise serializers.ValidationError('Each email address can only be added once.')
         return value
 
 
@@ -114,15 +145,21 @@ class TransferUsageResponseSerializer(DataclassSerializer):
 
 
 class RecipientPasswordSerializer(serializers.Serializer):
-    # Optional, because the same endpoints serve transfers without a password.
-    password = serializers.CharField(required=False)
+    # Every recipient has a password, and it comes with every request that shows or
+    # downloads files. Nothing is remembered in between.
+    password = serializers.CharField()
 
 
-class RecipientCodeSerializer(serializers.Serializer):
-    code = serializers.RegexField(
-        r'^[0-9]{6}\Z',
-        error_messages={'invalid': 'The code consists of 6 digits.'},
-    )
+@dataclass(frozen=True)
+class RecipientLinkStatus:
+    # All that opening the link reveals: whether to show "request the password" or the
+    # password field.
+    password_requested: bool
+
+
+class RecipientLinkStatusSerializer(DataclassSerializer):
+    class Meta:
+        dataclass = RecipientLinkStatus
 
 
 class AvailableFileSerializer(serializers.ModelSerializer):

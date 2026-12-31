@@ -7,7 +7,11 @@ app_name = 'transfers'
 urlpatterns = [
     # For the sender
     path('list/', file_transfer_list, name='file-transfer-list'),
+    path('overview/', file_transfer_overview, name='file-transfer-overview'),
     path('create/', file_transfer_create, name='file-transfer-create'),
+    path('bulk/revoke/', file_transfer_bulk_revoke, name='file-transfer-bulk-revoke'),
+    path('bulk/delete/', file_transfer_bulk_delete, name='file-transfer-bulk-delete'),
+    path('<uuid:transfer_id>/', file_transfer_detail, name='file-transfer-detail'),
     path('<uuid:transfer_id>/files/add/', file_transfer_add_files, name='file-transfer-add-files'),
     path('<uuid:transfer_id>/complete/', file_transfer_complete, name='file-transfer-complete'),
     path('<uuid:transfer_id>/revoke/', file_transfer_revoke, name='file-transfer-revoke'),
@@ -25,8 +29,6 @@ urlpatterns = [
     path('recipients/<uuid:recipient_id>/files/download/', file_download_all, name='file-download-all'),
     path('recipients/<uuid:recipient_id>/files/<uuid:file_id>/download/', file_download,
          name='file-download'),
-    path('recipients/<uuid:recipient_id>/request-code/', file_recipient_request_code,
-         name='file-recipient-request-code'),
-    path('recipients/<uuid:recipient_id>/verify-code/', file_recipient_verify_code,
-         name='file-recipient-verify-code'),
+    path('recipients/<uuid:recipient_id>/request-password/', file_recipient_request_password,
+         name='file-recipient-request-password'),
 ]

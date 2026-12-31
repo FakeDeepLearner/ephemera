@@ -7,7 +7,7 @@ matter.
 
 ## Contents
 
-- [A shared fixture in conftest.py](#a-shared-fixture-in-conftestpy)
+- [A fixture in conftest.py](#a-fixture-in-conftestpy)
 - [Models](#models)
 - [Serializers](#serializers)
 - [Helpers: email through mailoutbox](#helpers-email-through-mailoutbox)
@@ -16,7 +16,7 @@ matter.
 - [A view with no route](#a-view-with-no-route)
 - [A required parent link](#a-required-parent-link)
 
-## A shared fixture in conftest.py
+## A fixture in conftest.py
 
 ```python
 @pytest.fixture
@@ -27,8 +27,9 @@ def other_user(db):
     return User.objects.create(email="other@example.com", password="secret")
 ```
 
-Models are imported inside the body, as in the existing fixtures. It's added once, here,
-and not created inline in every ownership test.
+Models are imported inside the body, as in the existing fixtures. It's added once, and not
+created inline in every ownership test. Every app's ownership tests use it, so it's in
+`tests/conftest.py`. A fixture only one app uses goes in that app's `conftest.py`.
 
 ## Models
 
@@ -69,7 +70,7 @@ def test_deleting_message_cascades_to_children(message, recipient, child_factory
 VALID_MESSAGE = {
     "title": "Title",
     "content": "Content",
-    "recipients": [{"destination_email": "a@example.com", "is_password_protected": False}],
+    "recipients": [{"destination_email": "a@example.com"}],
 }
 
 
@@ -80,8 +81,7 @@ VALID_MESSAGE = {
         pytest.param("title", "   ", id="whitespace-title"),  # CharField trims, then sees blank
         pytest.param("content", None, id="null-content"),
         pytest.param("recipients", [], id="no-recipients"),
-        pytest.param("recipients", [{"destination_email": "nope", "is_password_protected": False}],
-                     id="malformed-recipient-email"),
+        pytest.param("recipients", [{"destination_email": "nope"}], id="malformed-recipient-email"),
     ],
 )
 def test_message_create_serializer_rejects_invalid_field(field, bad_value):
@@ -109,50 +109,51 @@ def test_message_serializer_exposes_exactly_the_public_fields(message, recipient
 Let the real helper send when the email's content is what you're testing.
 
 ```python
-def test_send_recipient_id_email_sends_the_id_to_the_recipient(recipient, mailoutbox, monkeypatch):
-    """The recipient learns their ID only from this email, so it must reach them
-    and contain the ID."""
-    # The helper reads EMAIL_HOST_USER from the environment, and no env file sets it.
-    monkeypatch.setenv("EMAIL_HOST_USER", "sender@example.com")
+def test_send_message_link_email_sends_the_link_to_the_recipient(
+    recipient, mailoutbox, settings
+):
+    """The recipient learns their link only from this email, so it must reach them
+    and contain the link with their own ID."""
+    # Neither is the default, so the test shows that the link follows FRONTEND_URL and the
+    # sender follows DEFAULT_FROM_EMAIL.
+    settings.FRONTEND_URL = "https://ephemera.example.com"
+    settings.DEFAULT_FROM_EMAIL = "sender@example.com"
 
-    send_recipient_id_email(recipient.destination_email, recipient.recipient_id)
+    send_message_link_email(recipient.destination_email, recipient.recipient_id)
 
     # pytest-django swaps in the locmem backend, so "sent" mail lands in mailoutbox.
     assert len(mailoutbox) == 1
     sent = mailoutbox[0]
     assert sent.to == [recipient.destination_email]
+    # The helper sends without a sender, so Django uses DEFAULT_FROM_EMAIL.
     assert sent.from_email == "sender@example.com"
-    assert str(recipient.recipient_id) in sent.body
+    assert f"https://ephemera.example.com/m/{recipient.recipient_id}" in sent.body
 ```
 
 ## Helpers: patching a dependency
 
-Patch the dependency when the test is about something else and the email is only a side
-effect, or when the dependency is random or external.
+Patch only what the test can't control any other way: here, a mail server that fails. A
+generated password is read out of the email instead (`password_in()` from `tests/mail.py`),
+and "nothing was sent" is `mailoutbox == []`.
 
 ```python
 @pytest.mark.parametrize(
-    "state",
+    "failure",
     [
-        pytest.param({"revoked": True}, id="revoked"),
-        pytest.param({"password_hash": "already-set"}, id="password-already-issued"),
+        pytest.param(ConnectionRefusedError(), id="server-unreachable"),
+        pytest.param(smtplib.SMTPException("refused"), id="smtp-error"),
     ],
 )
-def test_issue_recipient_password_refuses_recipient_in_wrong_state(recipient, state):
-    """A password is issued once, and never for a revoked recipient. Issuing it again
-    would let whoever triggers it read the message."""
-    for name, value in state.items():
-        setattr(recipient, name, value)
-    recipient.save(update_fields=list(state))
+def test_issue_recipient_password_reports_a_failed_email(recipient, failure):
+    """An ApiError rolls the request back, so the recipient can ask again. Any other
+    exception would be a 500 with no explanation. The view tests show the rollback."""
+    # Patch send_mail where helpers.py looks it up.
+    with patch("emailmessages.helpers.send_mail", autospec=True, side_effect=failure):
+        with pytest.raises(ApiError) as error:
+            issue_recipient_password(recipient)
 
-    # Patch send_mail where helpers.py looks it up, so the test also proves no mail went out.
-    with patch("emailmessages.helpers.send_mail", autospec=True) as send_mail:
-        with pytest.raises(ValueError):
-            issue_recipient_password(recipient.destination_email, recipient.recipient_id)
-
-    send_mail.assert_not_called()
-    recipient.refresh_from_db()
-    assert recipient.password_created_at is None
+    assert error.value.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert "could not be sent" in str(error.value.detail)
 ```
 
 ## Views
@@ -216,23 +217,27 @@ def test_message_revoke_hides_messages_the_caller_does_not_own(
     assert other_message.revoked is False  # refused, and nothing changed on the way
 
 
-@patch("emailmessages.views.message_common.send_recipient_id_email", autospec=True)
-def test_message_create_emails_each_recipient_their_id(send_email, authenticated_client):
-    """Every recipient gets exactly one email with their own ID. The patch target is the
+@patch("emailmessages.views.message_common.send_message_link_email", autospec=True)
+def test_message_create_emails_each_recipient_their_link(
+    send_email, authenticated_client, django_capture_on_commit_callbacks
+):
+    """Every recipient gets exactly one email with their own link. The patch target is the
     view module, because that's where the view looks the helper up."""
-    response = authenticated_client.post(
-        reverse("emailmessages:email-message-create"),
-        {
-            "title": "T",
-            "content": "C",
-            "expires_at": (timezone.now() + timedelta(hours=2)).isoformat(),
-            "recipients": [
-                {"destination_email": "one@example.com", "is_password_protected": False},
-                {"destination_email": "two@example.com", "is_password_protected": True},
-            ],
-        },
-        format="json",
-    )
+    # The emails wait for the commit, which never happens inside a test on its own.
+    with django_capture_on_commit_callbacks(execute=True):
+        response = authenticated_client.post(
+            reverse("emailmessages:email-message-create"),
+            {
+                "title": "T",
+                "content": "C",
+                "expires_at": (timezone.now() + timedelta(hours=2)).isoformat(),
+                "recipients": [
+                    {"destination_email": "one@example.com"},
+                    {"destination_email": "two@example.com"},
+                ],
+            },
+            format="json",
+        )
 
     assert response.status_code == status.HTTP_201_CREATED
     sent_to = {call.args[0] for call in send_email.call_args_list}
@@ -242,7 +247,8 @@ def test_message_create_emails_each_recipient_their_id(send_email, authenticated
 ## A view with no route
 
 When a view exists but `urls.py` doesn't route it, test the view function directly and
-tell the user it isn't routed. Put the call in a small helper, so every test gets the
+tell the user it isn't routed. (The delete views below have routes by now. They only show
+the technique.) Put the call in a small helper, so every test gets the
 savepoint.
 
 ```python
@@ -290,7 +296,6 @@ def test_transfer_recipient_requires_a_transfer_when_created():
     orphan = FileTransferRecipient(
         associated_transfer=None,
         destination_email="orphan@example.com",
-        is_password_protected=False,
     )
 
     # The column allows NULL, so the database wouldn't object. Model validation does,

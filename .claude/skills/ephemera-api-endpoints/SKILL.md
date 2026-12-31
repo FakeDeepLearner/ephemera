@@ -1,6 +1,6 @@
 ---
 name: ephemera-api-endpoints
-description: Add or change REST API endpoints in the Ephemera Django/DRF backend (backend/src) - views, serializers, URL routes, access rules, recipient links, password and one-time-code flows, file upload and download. Use this whenever a task in this repo touches a view, route, serializer or API behaviour in emailmessages, transfers, users or a new app, even if the user never says DRF or endpoint - "build out transfers", "let people download the file", "users should be able to delete X", "hook up the password step", "add stats for transfers", "why does this return a 500". For work that only touches tests, use ephemera-backend-tests instead.
+description: Add or change REST API endpoints in the Ephemera Django/DRF backend (backend/src) - views, serializers, URL routes, access rules, recipient links, the request-password flow, file upload and download. Use this whenever a task in this repo touches a view, route, serializer or API behaviour in emailmessages, transfers, users or a new app, even if the user never says DRF or endpoint - "build out transfers", "let people download the file", "users should be able to delete X", "hook up the password step", "add stats for transfers", "why does this return a 500". For work that only touches tests, use ephemera-backend-tests instead.
 ---
 
 # Ephemera API endpoints
@@ -14,7 +14,7 @@ them. This file covers what you can't safely pick up from the code.
 Read these only when the task needs them:
 
 - [references/recipient-access.md](references/recipient-access.md): anything a recipient
-  opens from an emailed link, passwords, and one-time codes
+  opens from an emailed link, and how they request and use their password
 - [references/file-storage.md](references/file-storage.md): uploading or downloading
   transfer files, and deleting transfers
 - [references/frontend-connection.md](references/frontend-connection.md): login, signup,
@@ -42,8 +42,7 @@ def file_transfer_create(request: Request) -> Response:
 ```
 
 - **Views** are functions, one per action, in `<app>/views/<topic>.py`, re-exported from
-  `<app>/views/__init__.py`. `users` still has a placeholder `views.py`.
-  Delete it when you add the package, which would silently hide it.
+  `<app>/views/__init__.py`.
 - **Logic** stays in the view. Move it to `<app>/helpers.py` once two views share it.
   Emails and storage calls always go in `helpers.py`, so tests have one name to patch.
 - **Input** goes through a serializer, query parameters included. Field rules such as
@@ -51,12 +50,17 @@ def file_transfer_create(request: Request) -> Response:
   the field. Read optional fields with `.get()`.
 - **Output** goes through a serializer: a `ModelSerializer`, or a frozen dataclass with a
   `DataclassSerializer` for computed data. List the fields by name, and never include
-  `password_hash` or anything about a one-time code. The frontend checks each response
+  `password_hash` or the password itself. The frontend checks each response
   against a Zod schema in `frontend/src/features/<app>/schemas.ts`. If you change a
   serializer that has one, update the schema too, or say that it needs updating.
 - **Lists** are the owner's rows, newest first, with a `PageNumberPagination` subclass
   using the same settings as `EmailMessagePagination`. Use `prefetch_related` for nested
   children.
+- **What messages and transfers share** is in `utils/sent_items.py`: the states and filters of
+  the list, sorting, the overview, bulk input, and the activity in the details. The states have
+  to match `frontend/src/lib/access/access-state.ts`, so change both together.
+- **Bulk endpoints** take `ids`, at most 100. They set the state they are given instead of
+  flipping it, and refuse the whole request with a 404 if one item isn't the user's.
 - **URLs** put the action in the path: `list/`, `create/`, `<uuid:transfer_id>/revoke/`,
   `recipients/<uuid:recipient_id>/statistics/`. Names are kebab-case, such as
   `file-transfer-list`. A new app needs `app_name` and an `include()` in `main/urls.py`.
@@ -68,9 +72,9 @@ def file_transfer_create(request: Request) -> Response:
 | Created | 201 and the object |
 | Updated or toggled | 200 and `{"message": "..."}` |
 | Deleted | 204, no body |
-| Invalid input, wrong password or code | 400 |
-| Password needed | 401 |
-| Not logged in, revoked, expired, or a one-time step already used | 403 |
+| Invalid input, missing or wrong password | 400 |
+| Not logged in, revoked, expired, or a one-time step already used (such as a password that was already sent) | 403 |
+| A one-time email that couldn't be sent (the request is rolled back) | 503 |
 | Missing, or not yours | 404 |
 
 Errors are `raise ApiError(message=..., status_code=...)` from `utils`, except where a
@@ -82,7 +86,10 @@ Decide which kind an endpoint is before writing its lookup. Mixing them up eithe
 private data or locks recipients out.
 
 **Owner endpoints** manage something the user sent: list, create, revoke, delete,
-statistics. They use `IsAuthenticated`, and the owner filter goes inside the query:
+statistics. They use `IsAuthenticated`, and the owner filter goes inside the query. The
+user comes from the session that allauth logs in, the only authentication DRF accepts
+here. Accounts themselves (signup, login, password reset) are allauth's, not views of
+ours: see [references/frontend-connection.md](references/frontend-connection.md).
 
 ```python
 try:
@@ -97,14 +104,11 @@ except FileTransferRecipient.DoesNotExist:
 Missing and not-yours share one 404 and one message. A separate 403 would confirm that a
 guessed ID is real.
 
-**Recipient endpoints** are opened from an emailed link: view, download, request a code.
-They use `AllowAny`. Recipients have no account, so the ID alone identifies them. Look up
-by ID only and never use `request.user`. Then check revoked (the recipient and its
-parent), expired, and password, in that order.
-
-Don't reuse `emailmessages.helpers.get_message_recipient` here while it still filters by
-owner. That filter turns real recipients away, and it crashes with a 500 for anyone not
-logged in. The existing message views still depend on it.
+**Recipient endpoints** are opened from an emailed link: open the link, request the
+password, view, download. They use `AllowAny`. Recipients have no account, so the ID alone
+identifies them. Look up by ID only and never use `request.user`. Then check revoked (the
+recipient and its parent), expired, and password, in that order. The lookup helpers
+`get_message_recipient` and `get_transfer_recipient` do all but the password.
 
 ## One request, one transaction
 
@@ -124,6 +128,28 @@ are easy to miss:
 - **Lock a row before a check-then-write that must happen only once.** Parent links are
   nullable, so Postgres rejects a plain `select_for_update()` combined with
   `select_related()`. Use `select_for_update(of=('self',))`.
+
+## Email
+
+App code never chooses a mail server or a sender. It calls `send_mail()` from a helper in
+`helpers.py`, with `from_email=None`, so Django uses `DEFAULT_FROM_EMAIL`. `MAILERS` in
+settings.py is built by `mail_settings(ENVIRONMENT)`, and is the only place that knows
+where mail goes:
+
+| `ENVIRONMENT` | Where mail goes | Variables |
+|---|---|---|
+| `local`, in compose | SMTP to Mailpit. Inbox at http://localhost:8025 | `EMAIL_HOST=mailpit`, `EMAIL_PORT=1025` in `.env.local` |
+| `local`, outside compose | the console | none |
+| `staging`, `production` | Resend's API, through anymail | `RESEND_API_KEY`, `DEFAULT_FROM_EMAIL` (on a domain verified with Resend) |
+
+- **Staging and production never use SMTP, and local never uses Resend,** whatever else is
+  set. Settings refuse to load in staging or production without `RESEND_API_KEY` or
+  `DEFAULT_FROM_EMAIL`, and refuse any other `ENVIRONMENT` value.
+- **Don't add a fallback that prints mail when deployed.** It would put recipients'
+  passwords in the logs.
+- **Sending failures are `OSError`s with either backend.** That's what
+  `issue_recipient_password` turns into a 503. anymail's API errors come from
+  `requests.HTTPError`, which is one.
 
 ## Model changes
 
@@ -153,8 +179,8 @@ ask before changing it.
 ## Finishing up
 
 1. Check that every new view is exported, routed, and included in `main/urls.py`.
-2. If the endpoint sends email, check that `EMAIL_HOST_USER` is set in the environment. The
-   email helpers read it, and sending fails without it. Report it if it's missing.
+2. If the endpoint sends email, check that it goes through a helper in `helpers.py` that
+   calls `send_mail(..., from_email=None)` (see "Email").
 3. Use the `ephemera-backend-tests` skill to write the tests. The endpoint and its tests
    ship together. Tell it which endpoints are for owners and which are for recipients.
 4. Apart from `makemigrations`, run nothing but `python -m py_compile` on the files you

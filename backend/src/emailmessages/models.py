@@ -30,14 +30,12 @@ class EmailMessage(models.Model):
 class EmailMessageRecipient(models.Model):
     recipient_id = models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True)
     destination_email = models.EmailField(blank= False, null=False)
-    # The hash is null when the recipient is first created. The password will be created
-    # when the secret is viewed for the first time.
+    # Every recipient needs a password, and it is the only way to the message. It doesn't
+    # exist until the recipient asks for it. Then it is created, emailed to destination_email
+    # and only its hash is kept. From that moment on, it can never be created or sent again.
     password_hash = models.CharField(null=True, default=None)
-    # When the message is first reviewed by the recipient, the password_created_at will be set to the current timestamp.
-    # After that, the password will not be viewable/obtainable again by anyone
     password_created_at = models.DateTimeField(null=True, default=None)
 
-    is_password_protected = models.BooleanField()
     #Whenever an email message is deleted, all recipient records are also deleted.
     associated_message = models.ForeignKey(EmailMessage, on_delete=models.CASCADE,
                                            null=True,

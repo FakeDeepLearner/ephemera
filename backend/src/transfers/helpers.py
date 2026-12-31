@@ -15,6 +15,7 @@ from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.mail import send_mail
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 from django.utils.http import content_disposition_header
 from rest_framework import status
@@ -22,21 +23,21 @@ from rest_framework import status
 from emailmessages.helpers import time_ranges
 from users.models import User
 from utils import ApiError
+from utils.sent_items import get_filter_conditions
 
 from .models import FileDownload, FileTransfer, FileTransferRecipient, StoredFile
 from .serializers import DownloadLink, FileUpload
 
 
-PRESIGNED_URL_LIFETIME = timedelta(minutes=10)
-
-CODE_LIFETIME = timedelta(minutes=5)
-MAX_CODE_ATTEMPTS = 3
-MAX_CODES = 3
-
-LOCKED_OUT_MESSAGE = (
-    'No more codes can be sent for this link. If your last code no longer works, '
-    'ask the sender to send the files again.'
-)
+# Anyone who has a download link can use it until it expires, so links are short-lived. A
+# download that has started continues after that.
+SINGLE_DOWNLOAD_URL_LIFETIME = timedelta(seconds=60)
+# Browsers fetch about 6 files at a time, and the links of the others have to outlast the queue.
+ALL_DOWNLOADS_URL_LIFETIME = timedelta(minutes=10)
+# Storage checks the expiry when an upload starts, not when it ends. Browsers upload a few
+# files at a time and queue the rest, so the last link of a large transfer is used long
+# after it was handed out. A link can't be renewed, so it has to last that long.
+UPLOAD_URL_LIFETIME = timedelta(hours=1)
 
 
 # Lookups for the sender
@@ -53,6 +54,49 @@ def get_owned_transfer(transfer_id: uuid.UUID, user: User) -> FileTransfer:
         raise ApiError(
             message='This transfer either does not exist or was not created by you.',
             status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+
+def get_owned_transfers(transfer_ids: set[uuid.UUID], user: User) -> QuerySet[FileTransfer]:
+    """All of them or none: one that isn't the user's refuses the whole request."""
+    transfers = FileTransfer.objects.filter(transfer_id__in=transfer_ids, associated_user=user)
+    # Locked for the same reason as above. Always in the same order, so that two requests
+    # can't wait for each other forever.
+    locked = transfers.select_for_update().order_by('pk').values_list('pk', flat=True)
+    if len(locked) != len(transfer_ids):
+        raise ApiError(
+            message='At least one of these transfers either does not exist or '
+                    'was not created by you.',
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    return transfers
+
+
+def get_transfer_filters() -> dict[str, Q]:
+    return get_filter_conditions(
+        recipients=FileTransferRecipient.objects.filter(associated_transfer=OuterRef('pk')),
+        opens=FileDownload.objects.filter(recipient__associated_transfer=OuterRef('pk')),
+        opened_at='downloaded_at',
+        is_sent=Q(sent_at__isnull=False),
+    )
+
+
+def search_transfers(transfers: QuerySet[FileTransfer], text: str) -> QuerySet[FileTransfer]:
+    # Exists rather than joins, which would list a transfer once per matching file.
+    return transfers.filter(
+        Q(Exists(StoredFile.objects.filter(
+            associated_transfer=OuterRef('pk'), file_name__icontains=text)))
+        | Q(Exists(FileTransferRecipient.objects.filter(
+            associated_transfer=OuterRef('pk'), destination_email__icontains=text)))
+    )
+
+
+def check_transfer_not_expired(transfer: FileTransfer) -> None:
+    """Files can't be added to an expired transfer, because nobody could download them."""
+    if transfer.expires_at <= timezone.now():
+        raise ApiError(
+            message='This transfer has expired, so nobody could download the files.',
+            status_code=status.HTTP_403_FORBIDDEN,
         )
 
 
@@ -115,78 +159,51 @@ def get_transfer_recipient(recipient_id: uuid.UUID, *, lock: bool = False) -> Fi
     return recipient
 
 
-def check_recipient_password(recipient: FileTransferRecipient, password: str | None) -> None:
-    if not recipient.is_password_protected:
-        return
-    if password is None:
+def check_recipient_password(recipient: FileTransferRecipient, password: str) -> None:
+    """The password is the only way to the files, for every recipient."""
+    if recipient.password_hash is None or not check_password(password, recipient.password_hash):
         raise ApiError(
-            message='These files are password protected. Please provide the password to see them.',
-            status_code=status.HTTP_401_UNAUTHORIZED,
-        )
-    if not recipient.password_hash or not check_password(password, recipient.password_hash):
-        raise ApiError(
-            message='The password is incorrect, or no password has been sent to you yet.',
+            message='The password is incorrect, or you have not asked for it yet.',
             status_code=status.HTTP_400_BAD_REQUEST,
         )
 
 
 def check_password_can_be_issued(recipient: FileTransferRecipient) -> None:
-    if not recipient.is_password_protected:
-        raise ApiError(
-            message='These files are not password protected.',
-            status_code=status.HTTP_400_BAD_REQUEST,
-        )
     if recipient.password_hash is not None:
         raise ApiError(
-            message='The password has already been sent, and it can only be sent once.',
+            message='The password has already been sent to your email address, and it cannot '
+                    'be sent again. If you no longer have it, ask the sender to send the '
+                    'files again.',
             status_code=status.HTTP_403_FORBIDDEN,
         )
 
 
-def issue_recipient_code(recipient: FileTransferRecipient) -> None:
-    """
-    Replaces any earlier code. The email is sent inside the transaction on purpose: if it
-    fails, everything is rolled back and the code doesn't count towards the limit.
-    """
-    code = f'{secrets.randbelow(10 ** 6):06d}'
-    recipient.code_hash = make_password(code)
-    recipient.code_expires_at = timezone.now() + CODE_LIFETIME
-    recipient.code_failed_attempts = 0
-    recipient.codes_sent += 1
-    recipient.save(update_fields=['code_hash', 'code_expires_at',
-                                  'code_failed_attempts', 'codes_sent'])
-    send_transfer_email(
-        recipient.destination_email,
-        subject='Your code for the files you received',
-        message=(
-            f'Your code is: {code}\n\n'
-            'Enter it on the page where you asked for it, and we will email you the password. '
-            'The code works for 5 minutes.\n\n'
-            'If you did not ask for a code, you can ignore this email.'
-        ),
-    )
-
-
 def issue_recipient_password(recipient: FileTransferRecipient) -> None:
     """
-    The password only ever exists in this email. Like the code, it is sent inside the
-    transaction, so a failed email doesn't use up the recipient's only chance.
+    Creates the password and emails it to the address the sender entered. It only ever
+    exists in that email. The email is sent inside the transaction on purpose: if it fails,
+    the hash is rolled back, and the recipient's only chance isn't used up.
     """
     password = secrets.token_urlsafe(24)
     recipient.password_hash = make_password(password)
     recipient.password_created_at = timezone.now()
-    # The code has done its job.
-    recipient.code_hash = None
-    recipient.save(update_fields=['password_hash', 'password_created_at', 'code_hash'])
-    send_transfer_email(
-        recipient.destination_email,
-        subject='The password for the files you received',
-        message=(
-            f'The password is: {password}\n\n'
-            f'You can open the files at: {get_recipient_link(recipient.recipient_id)}\n\n'
-            'Keep this email. The password cannot be sent again.'
-        ),
-    )
+    recipient.save(update_fields=['password_hash', 'password_created_at'])
+    try:
+        send_transfer_email(
+            recipient.destination_email,
+            subject='The password for the files you received',
+            message=(
+                f'The password is: {password}\n\n'
+                f'You can open the files at: {get_recipient_link(recipient.recipient_id)}\n\n'
+                'You will not be able to ask for the password again, please keep it for your records.'
+            ),
+        )
+    except OSError:
+        # SMTP errors are OSErrors too. Raising rolls back the hash, so they can ask again.
+        raise ApiError(
+            message='The email with your password could not be sent. Please try again later.',
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
 
 
 # Emails
@@ -200,9 +217,10 @@ def send_transfer_email(email: str, *, subject: str, message: str) -> None:
     send_mail(
         subject=subject,
         message=message,
-        from_email=os.environ['EMAIL_HOST_USER'],
+        # None: DEFAULT_FROM_EMAIL. The sender and the mail server are settings, never
+        # decided here.
+        from_email=None,
         recipient_list=[email],
-        fail_silently=False,
     )
 
 
@@ -211,8 +229,10 @@ def send_files_received_email(email: str, recipient_id: uuid.UUID) -> None:
         email,
         subject='You have received files',
         message=(
-            'Someone has sent you files with Ephemera.\n\n'
-            f'You can open them at: {get_recipient_link(recipient_id)}'
+            'Someone has sent you files with Veilpost.\n\n'
+            f'You can open them at: {get_recipient_link(recipient_id)}\n\n'
+            'The files are protected by a password. Ask for it on that page, and it will be '
+            'emailed to this address. It can only be sent once, so keep that email.'
         ),
     )
 
@@ -267,7 +287,8 @@ def create_uploads(transfer: FileTransfer, files: Iterable[dict]) -> list[FileUp
     return [
         FileUpload(
             file_id=stored_file.file_id,
-            upload_url=create_storage_url('put_object', stored_file, PRESIGNED_URL_LIFETIME,
+            # The size is signed into the link, so storage refuses a file of any other size.
+            upload_url=create_storage_url('put_object', stored_file, UPLOAD_URL_LIFETIME,
                                           ContentLength=stored_file.file_size),
         )
         for stored_file in stored_files

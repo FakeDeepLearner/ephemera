@@ -1,0 +1,10 @@
+{% extends "account/email/base_message.txt" %}
+{% comment %}
+Overrides allauth's verification email, the one with the signup code. allauth's own says the
+address was used to register on the site's domain, which here is the API's host.
+{% endcomment %}
+{% block content %}{% autoescape off %}You're receiving this email because your address was used to sign up for Veilpost.
+
+{% if code %}Your verification code is below. Enter it in the browser window where you signed up.
+
+{{ code }}{% else %}To confirm that this is your address, go to {{ activate_url }}{% endif %}{% endautoescape %}{% endblock content %}

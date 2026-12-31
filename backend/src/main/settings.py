@@ -13,22 +13,39 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 from pathlib import Path
 import os
 import dj_database_url
+from corsheaders.defaults import default_headers
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+ENVIRONMENT = os.environ.get('ENVIRONMENT', 'local')
 
-load_dotenv(BASE_DIR.parent / '.env.local')
+if ENVIRONMENT == 'production':
+    load_dotenv(BASE_DIR.parent / '.env.prod')
+elif ENVIRONMENT == 'staging':
+    load_dotenv(BASE_DIR.parent / '.env.staging')
+else:
+    load_dotenv(BASE_DIR.parent / '.env.local')
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.environ['DJANGO_SECRET_KEY']
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = bool(os.environ['DJANGO_DEBUG'])
 
-ALLOWED_HOSTS = []
+def env_list(name: str) -> list[str]:
+    """An optional comma-separated variable, such as "api.example.com,localhost"."""
+    return [item.strip() for item in os.environ.get(name, '').split(',') if item.strip()]
+
+
+# SECURITY WARNING: don't run with debug turned on in production!
+DEBUG = ENVIRONMENT == 'local' or ENVIRONMENT == 'staging'
+
+# The API's own address, such as 'api.example.com'. With DEBUG on and none set, Django
+# accepts localhost. With DEBUG off and none set, it refuses every request.
+ALLOWED_HOSTS = env_list('DJANGO_ALLOWED_HOSTS')
 
 # Where the React app runs. Links in emails point there.
 FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:5173')
@@ -51,14 +68,15 @@ INSTALLED_APPS = [
     'transfers',
     'rest_framework',
 
+    'corsheaders',
     'allauth',
     'allauth.account',
-    'allauth.socialaccount',
-    'allauth.mfa',
     'allauth.headless'
 ]
 
 MIDDLEWARE = [
+    # First, so that CORS headers are added to every response, errors included.
+    'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -72,21 +90,72 @@ MIDDLEWARE = [
 
 ROOT_URLCONF = 'main.urls'
 
-#AllAuth settings
+# Authentication
+# Senders log in through allauth's headless API (/_allauth/browser/v1/) with email and
+# password, and can reset the password by email. No social logins, no MFA. Recipients never
+# have an account.
 
-ACCOUNT_SIGNUP_FIELDS = ['email*', 'password1*', 'password2*']
+AUTHENTICATION_BACKENDS = [
+    'django.contrib.auth.backends.ModelBackend',
+    'allauth.account.auth_backends.AuthenticationBackend',
+]
+
+# Only the session that allauth logs in. DRF's default also accepts Basic auth, which would
+# take an email and password from a header and skip email verification.
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework.authentication.SessionAuthentication',
+    ],
+}
+
+# Headless only reads `password`, so there is no second password field.
+ACCOUNT_SIGNUP_FIELDS = ['email*', 'password1*']
 ACCOUNT_SIGNUP_FORM_HONEYPOT_FIELD = 'phone_number'
+ACCOUNT_LOGIN_METHODS = {'email'}
+# User has no username field.
+ACCOUNT_USER_MODEL_USERNAME_FIELD = None
+# The address is verified once, with a code emailed at signup. After that, email and
+# password log straight in.
+ACCOUNT_EMAIL_VERIFICATION = 'mandatory'
+ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED = True
+# For "Send another code" on the signup page. allauth allows two per signup or login.
+ACCOUNT_EMAIL_VERIFICATION_SUPPORTS_RESEND = True
+# allauth's emails are signed with the app's name, not the API's host. The greeting and
+# sign-off come from users/templates/account/email/, which override allauth's own.
+ACCOUNT_EMAIL_SUBJECT_PREFIX = '[Veilpost] '
+# A forgotten password is reset through a link emailed to the address, leading to
+# account_reset_password_from_key below. The link works for 3 days (Django's
+# PASSWORD_RESET_TIMEOUT) and only once. The person logs in with the new password afterwards.
 
-ACCOUNT_LOGIN_BY_CODE_ENABLED = True
-ACCOUNT_LOGIN_BY_CODE_REQUIRED = {"password"}
-ACCOUNT_LOGIN_BY_CODE_SUPPORTS_RESEND = True
-ACCOUNT_LOGIN_BY_CODE_TIMESPAN = 300
-ACCOUNT_LOGIN_METHODS = {"email"}
+# Django serves no pages for accounts: the React app does, and allauth links to them.
+HEADLESS_ONLY = True
+HEADLESS_CLIENTS = ('browser',)
+HEADLESS_FRONTEND_URLS = {
+    'account_signup': f'{FRONTEND_URL}/signup',
+    'account_confirm_email': f'{FRONTEND_URL}/verify-email/{{key}}',
+    'account_reset_password': f'{FRONTEND_URL}/reset-password',
+    'account_reset_password_from_key': f'{FRONTEND_URL}/reset-password/{{key}}',
+}
+
+
+# The React app and the API share the session through cookies.
+# See .claude/skills/ephemera-api-endpoints/references/frontend-connection.md.
+CORS_ALLOWED_ORIGINS = [FRONTEND_URL]
+CORS_ALLOW_CREDENTIALS = True
+# The page behind a password reset link sends its key in this header, to check the link first.
+CORS_ALLOW_HEADERS = (*default_headers, 'x-password-reset-key')
+CSRF_TRUSTED_ORIGINS = [FRONTEND_URL]
+# '.example.com' once deployed, so the React app can read the CSRF cookie. Unset on localhost.
+CSRF_COOKIE_DOMAIN = os.environ.get('CSRF_COOKIE_DOMAIN') or None
+# The session and CSRF cookies travel only over HTTPS once deployed. Locally the API is
+# plain http://localhost, where the browser would never send a secure cookie back.
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [BASE_DIR.parent.parent / 'templates']
-        ,
+        # Templates live in each app's templates/ folder, such as users/templates/.
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -120,6 +189,10 @@ DATABASES = {
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
 
 AUTH_PASSWORD_VALIDATORS = [
+    {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
 ]
 
 
@@ -144,8 +217,72 @@ STATIC_URL = 'static/'
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+# App code only ever calls send_mail() without a sender. Where the mail goes is decided here,
+# from ENVIRONMENT, and nowhere else:
+# - local: SMTP to the Mailpit container, EMAIL_HOST=mailpit and EMAIL_PORT=1025 in
+#   .env.local. The inbox is at http://localhost:8025. Without EMAIL_HOST (outside compose),
+#   mail is printed to the console.
+# - staging and production: Resend's API through anymail, with RESEND_API_KEY.
+# Tests always use Django's in-memory backend, whatever is set here.
+
+ENVIRONMENTS = {'local', 'staging', 'production'}
+
+
+def check_environment(environment: str) -> None:
+    if environment not in ENVIRONMENTS:
+        # A typo such as 'prod' would otherwise count as local, and a deployment would
+        # print its mail, recipients' passwords included, to the logs.
+        raise ImproperlyConfigured(
+            f"ENVIRONMENT must be 'local', 'staging' or 'production', not {environment!r}."
+        )
+
+
+def mail_settings(environment: str) -> dict:
+    check_environment(environment)
+    if environment in {'staging', 'production'}:
+        api_key = os.environ.get('RESEND_API_KEY', '')
+        if not api_key:
+            # anymail would only complain at the first email. A recipient's password request
+            # would then fail, so the start fails instead.
+            raise ImproperlyConfigured(f'RESEND_API_KEY must be set in {environment}.')
+        return {
+            'default': {
+                'BACKEND': 'anymail.backends.resend.EmailBackend',
+                'OPTIONS': {
+                    'api_key': api_key,
+                    # Seconds. A recipient's password request sends its email while holding a
+                    # lock on the recipient, so a slow API mustn't hold it for long.
+                    'timeout': 10,
+                },
+            },
+        }
+    host = os.environ.get('EMAIL_HOST', '')
+    if not host:
+        return {'default': {'BACKEND': 'django.core.mail.backends.console.EmailBackend'}}
+    return {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+            'OPTIONS': {
+                'host': host,
+                'port': int(os.environ['EMAIL_PORT']),
+                # Seconds. Django's default is to wait forever.
+                'timeout': 10,
+            },
+        },
+    }
+
+
+def from_address(environment: str) -> str:
+    """The sender of every email, ours and allauth's. Resend only accepts addresses on a
+    domain verified with it, so staging and production have to set one."""
+    check_environment(environment)
+    address = os.environ.get('DEFAULT_FROM_EMAIL', '')
+    if address:
+        return address
+    if environment in {'staging', 'production'}:
+        raise ImproperlyConfigured(f'DEFAULT_FROM_EMAIL must be set in {environment}.')
+    return 'Veilpost <no-reply@localhost>'
+
+
+MAILERS = mail_settings(ENVIRONMENT)
+DEFAULT_FROM_EMAIL = from_address(ENVIRONMENT)

@@ -11,9 +11,9 @@ rewrite. The inventory becomes the "old test → new tests" mapping in your fina
 
 ## Structure
 
-- **The file is in the old layout.** `test_views.py`, `test_helpers.py` and
-  `test_serializers_and_models.py` all predate the per-app layout. Move their tests into
-  `test_<app>_<layer>.py` files, as described in SKILL.md.
+- **The file is in an older layout.** A test file directly in `backend/tests/`, such as
+  `test_views.py` or `test_transfers_views.py`, predates the per-app packages. Move its
+  tests into `<app>/test_<layer>.py`, as described in SKILL.md.
   - In a clean-up, you can split a test in the same change.
   - Do the move first, then the rewrites, so the diff reads as "moved" plus "changed".
 - **A test checks several behaviours.** You can spot one by "and" in its name, several
@@ -24,7 +24,7 @@ rewrite. The inventory becomes the "old test → new tests" mapping in your fina
   - This matters because the first failing assert hides every later one: you learn about
     one broken behaviour per run, and the test name doesn't say which one broke.
 - **The same setup is repeated inline,** for example a second user or another user's
-  message created in several tests. Move it into a `conftest.py` fixture such as
+  message created in several tests. Move it into the app's `conftest.py`, as a fixture such as
   `other_user`.
 - **There's a test class.** Use plain functions, as the rest of the suite does.
 
@@ -67,15 +67,18 @@ rewrite. The inventory becomes the "old test → new tests" mapping in your fina
 - **A time is computed at collection time.** `parametrize` arguments built with
   `timezone.now()` are evaluated once, when tests are collected. Pass offsets
   (`timedelta`) instead, and add them to `timezone.now()` inside the test.
-- **The test depends on the environment.** An email helper that reads
-  `os.environ['EMAIL_HOST_USER']` raises a `KeyError` unless the test patches the helper
-  or calls `monkeypatch.setenv`. A test that passes only because someone's shell has the
-  variable set fails in CI and in compose.
+- **The test fakes the environment.** `monkeypatch.setenv` or `delenv`, or a fixture
+  that wraps them. Every variable the app needs is set wherever tests run, so remove the
+  faking and assert against `os.environ[...]` where the value matters. A case that only
+  exists with other values is dropped and listed under "Gaps left".
+- **A patch the test doesn't need.** Patching `secrets` to know a password: read it from
+  the email with `password_in()` instead. Patching `send_mail` to prove nothing was sent:
+  assert `mailoutbox == []`. Keep a patch only for the clock, a failure or storage.
 - **A view is called through `.cls().<method>()`.** That skips DRF's exception handling
   and authentication. Call through `reverse()` with a client, or call the view function
   with a factory request if the view isn't routed.
-- **The patch target is wrong.** Patching `emailmessages.helpers.send_recipient_id_email`
-  doesn't affect a view that did `from ..helpers import send_recipient_id_email`. Patch
+- **The patch target is wrong.** Patching `emailmessages.helpers.send_message_link_email`
+  doesn't affect a view that did `from ..helpers import send_message_link_email`. Patch
   the view module's name instead.
 
 ## Noise

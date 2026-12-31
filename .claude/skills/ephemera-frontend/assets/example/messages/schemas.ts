@@ -10,7 +10,6 @@ export const messageSchema = z.object({
     z.object({
       recipient_id: z.uuid(),
       destination_email: z.string(),
-      is_password_protected: z.boolean(),
       revoked: z.boolean(),
     }),
   ),

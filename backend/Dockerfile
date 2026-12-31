@@ -23,8 +23,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY backend/ .
 
 
-COPY templates/ /templates/
-
 # Install the project as a package inside the container, so that the test code can properly run.
 RUN pip install --no-cache-dir -e .
 

@@ -85,14 +85,19 @@ Four rules, each of which closes a real hole:
 
 ## Setup to tell the user about
 
-Check which of these are still missing, and list them in your report:
+Locally, `.env.local` has `S3_PUBLIC_URL` (`http://localhost:9000`) and `S3_BUCKET_NAME`
+(`veilpost`). The compose service `silo-setup` creates that bucket each time the stack
+starts, with its CORS rule. If you change the rule, change it there.
 
-- the variables `S3_PUBLIC_URL` (`http://localhost:9000` locally) and `S3_BUCKET_NAME`
-- the bucket itself
-- a CORS rule on the bucket that allows `PUT` and `GET` from the frontend's address, with
-  `AllowedHeaders: ['content-type']`. The browser sends that header with each file, and
-  without the entry storage refuses every upload. A bucket with no rule at all works on local
-  silo, which then allows everyone, but not on S3. So set the same rule locally to test it.
+The rule allows `PUT` and `GET` from the frontend's address, with
+`AllowedHeaders: ['content-type']`. The browser sends that header with each file, and
+without the entry storage refuses every upload. A bucket with no rule at all works on local
+silo, which then allows everyone, but not on S3.
+
+Check which of these are still missing for staging and production, and list them in your
+report:
+
 - the S3 variables in `.env.staging` and `.env.prod`, which have none
+- the bucket itself, and the same CORS rule with the deployed frontend's address
 
 Tests need none of this. They use the `storage` fixture.

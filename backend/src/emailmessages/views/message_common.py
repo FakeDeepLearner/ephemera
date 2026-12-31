@@ -1,6 +1,7 @@
 import uuid
 
 
+from functools import partial
 from typing import cast
 from datetime import timedelta
 
@@ -16,6 +17,7 @@ from django.utils import timezone
 
 from users.models import User
 from utils import ApiError
+from utils.sent_items import ListQuerySerializer, sort_items
 
 from ..models import EmailMessage, EmailMessageRecipient
 from ..serializers import (
@@ -24,7 +26,9 @@ from ..serializers import (
     RecipientUsageStatisticsInputSerializer,
     MessageUsageResponse, MessageUsageResponseSerializer
 )
-from ..helpers import send_recipient_id_email, get_view_count_for_recipient
+from ..helpers import (
+    get_message_filters, get_view_count_for_recipient, search_messages, send_message_link_email,
+)
 
 
 class EmailMessagePagination(PageNumberPagination):
@@ -38,11 +42,20 @@ class EmailMessagePagination(PageNumberPagination):
 @permission_classes([IsAuthenticated])
 def email_message_list(request: Request) -> Response:
     user = cast(User, request.user)
+    input_serializer = ListQuerySerializer(data = request.query_params)
+    input_serializer.is_valid(raise_exception = True)
+    query = input_serializer.validated_data
+
     messages: QuerySet[EmailMessage] = (
         EmailMessage.objects.filter(associated_user = user)
         .prefetch_related('recipients')
-        .order_by('-created_at')
     )
+    if query.get('search'):
+        messages = search_messages(messages, query['search'])
+    if 'filter' in query:
+        messages = messages.filter(get_message_filters()[query['filter']])
+    messages = sort_items(messages, query['sort'])
+
     paginator = EmailMessagePagination()
     page = paginator.paginate_queryset(messages, request)
     serializer = EmailMessageSerializer(page, many = True)
@@ -71,15 +84,16 @@ def email_message_create(request: Request) -> Response:
                 EmailMessageRecipient(
                     associated_message = message,
                     destination_email = recipient['destination_email'],
-                    is_password_protected = recipient['is_password_protected']
                 )
                 for recipient in recipient_data
             ])
 
     for recipient in recipients:
-        send_recipient_id_email(
-            recipient.destination_email,
-            recipient.recipient_id,
+        # After the commit, so that a failed request emails nobody a link to nothing. robust,
+        # so that one address that doesn't work doesn't stop the emails to the others.
+        transaction.on_commit(
+            partial(send_message_link_email, recipient.destination_email, recipient.recipient_id),
+            robust=True,
         )
 
     output_serializer = EmailMessageSerializer(message)
@@ -106,7 +120,7 @@ def email_recipient_usage_statistics(request: Request, recipient_id: uuid.UUID) 
 
         usage_count = get_view_count_for_recipient(recipient, timespan)
         response_model = MessageUsageResponse(
-            message_id=recipient.recipient_id,
+            message_id=recipient.associated_message.message_id,
             title=recipient.associated_message.title,
             usage_count=usage_count,
             created_at=recipient.associated_message.created_at,
